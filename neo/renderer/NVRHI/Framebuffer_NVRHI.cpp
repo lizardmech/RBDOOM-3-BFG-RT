@@ -1,0 +1,388 @@
+/*
+===========================================================================
+
+Doom 3 BFG Edition GPL Source Code
+Copyright (C) 2014-2022 Robert Beckebans
+Copyright (C) 2022 Stephen Pridham
+
+This file is part of the Doom 3 BFG Edition GPL Source Code ("Doom 3 BFG Edition Source Code").
+
+Doom 3 BFG Edition Source Code is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+Doom 3 BFG Edition Source Code is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with Doom 3 BFG Edition Source Code.  If not, see <http://www.gnu.org/licenses/>.
+
+In addition, the Doom 3 BFG Edition Source Code is also subject to certain additional terms. You should have received a copy of these additional terms immediately following the terms and conditions of the GNU General Public License which accompanied the Doom 3 BFG Edition Source Code.  If not, please request a copy in writing from id Software at the address below.
+
+If you have questions concerning this license or the applicable additional terms, you may contact in writing id Software LLC, c/o ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
+
+===========================================================================
+*/
+
+#include "precompiled.h"
+#pragma hdrstop
+
+#include "../RenderCommon.h"
+#include "../Framebuffer.h"
+
+#include "sys/DeviceManager.h"
+
+extern DeviceManager* deviceManager;
+
+static void R_ListFramebuffers_f( const idCmdArgs& args )
+{
+	// TODO
+}
+
+Framebuffer::Framebuffer( const char* name, int w, int h )
+	: fboName( name )
+	, frameBuffer( 0 )
+	, colorFormat( 0 )
+	, depthBuffer( 0 )
+	, depthFormat( 0 )
+	, stencilFormat( 0 )
+	, stencilBuffer( 0 )
+	, width( w )
+	, height( h )
+	, msaaSamples( false )
+{
+	framebuffers.Append( this );
+}
+
+Framebuffer::Framebuffer( const char* name, const nvrhi::FramebufferDesc& desc )
+	: Framebuffer( name, deviceManager->GetDevice()->createFramebuffer( desc ) )
+{
+}
+
+Framebuffer::Framebuffer( const char* name, nvrhi::FramebufferHandle framebuffer )
+	: fboName( name )
+	, frameBuffer( 0 )
+	, colorFormat( 0 )
+	, depthBuffer( 0 )
+	, depthFormat( 0 )
+	, stencilFormat( 0 )
+	, stencilBuffer( 0 )
+	, msaaSamples( false )
+{
+	framebuffers.Append( this );
+	apiObject = std::move( framebuffer );
+	width = apiObject->getFramebufferInfo().width;
+	height = apiObject->getFramebufferInfo().height;
+}
+
+Framebuffer::~Framebuffer()
+{
+	apiObject.Reset();
+}
+
+void Framebuffer::Init()
+{
+	cmdSystem->AddCommand( "listFramebuffers", R_ListFramebuffers_f, CMD_FL_RENDERER, "lists framebuffers" );
+
+	// HDR
+	ResizeFramebuffers();
+}
+
+void Framebuffer::CheckFramebuffers()
+{
+	//int screenWidth = renderSystem->GetWidth();
+	//int screenHeight = renderSystem->GetHeight();
+}
+
+void Framebuffer::Shutdown()
+{
+	ReleaseForResize();
+	globalFramebuffers.ptWorldScreenAtlas = nullptr;
+	for( auto& lease : backEnd.ptWorldScreenLeases )
+		lease = 0;
+	for( auto& lease : backEnd.ptWeaponScreenLightLeases )
+		lease = 0;
+}
+
+void Framebuffer::ReleaseForResize()
+{
+	// The atlas (including its light generation row) is device-local and
+	// already bound by both scene banks. Only scratch belongs to this resize.
+	globalFramebuffers.ptUiFBO = nullptr;
+	globalFramebuffers.ptHudless = nullptr;
+	globalFramebuffers.ptWorldScreenFBO = nullptr;
+	framebuffers.DeleteContents( true );
+}
+
+static nvrhi::TextureDesc WorldScreenDesc()
+{
+	nvrhi::TextureDesc desc;
+	desc.setWidth( globalFramebuffers.WorldScreenWidth ).setHeight( globalFramebuffers.WorldScreenHeight )
+		.setFormat( nvrhi::Format::RGBA16_FLOAT ).setIsRenderTarget( true )
+		.setInitialState( nvrhi::ResourceStates::ShaderResource ).setKeepInitialState( true );
+	return desc;
+}
+
+void Framebuffer::CreateWorldScreenTarget()
+{
+	auto* device = deviceManager->GetDevice();
+	if( globalFramebuffers.ptWorldScreenFBO || !globalImages->guiEditDepthStencilImage->texture )
+		return;
+	const auto color = device->createTexture( WorldScreenDesc() );
+	if( !color )
+		return;
+	auto fbo = device->createFramebuffer( nvrhi::FramebufferDesc()
+		.addColorAttachment( color ).setDepthAttachment( globalImages->guiEditDepthStencilImage->texture ) );
+	if( fbo )
+		globalFramebuffers.ptWorldScreenFBO = new Framebuffer( "_ptWorldScreen", std::move( fbo ) );
+}
+
+void Framebuffer::ResizeFramebuffers( bool reloadImages )
+{
+	backEnd.ClearCaches();
+
+	ReleaseForResize();
+
+	if( reloadImages )
+	{
+		ReloadImages();
+	}
+
+	uint32_t backBufferCount = deviceManager->GetBackBufferCount();
+	globalFramebuffers.swapFramebuffers.Resize( backBufferCount );
+	globalFramebuffers.swapFramebuffers.SetNum( backBufferCount );
+
+	for( uint32_t index = 0; index < backBufferCount; index++ )
+	{
+		globalFramebuffers.swapFramebuffers[index] = new Framebuffer(
+			va( "_swapChain%d", index ),
+			nvrhi::FramebufferDesc()
+			.addColorAttachment( deviceManager->GetBackBuffer( index ) ) );
+	}
+
+	for( int arr = 0; arr < 6; arr++ )
+	{
+		for( int mip = 0; mip < MAX_SHADOWMAP_RESOLUTIONS; mip++ )
+		{
+			globalFramebuffers.shadowFBO[mip][arr] = new Framebuffer( va( "_shadowMap%i_%i", mip, arr ),
+					nvrhi::FramebufferDesc().setDepthAttachment(
+						nvrhi::FramebufferAttachment()
+						.setTexture( globalImages->shadowImage[mip]->GetTextureHandle().Get() )
+						.setArraySlice( arr ) ) );
+		}
+	}
+
+	globalFramebuffers.shadowAtlasFBO = new Framebuffer( "_shadowAtlas",
+			nvrhi::FramebufferDesc()
+			.setDepthAttachment( globalImages->shadowAtlasImage->texture ) );
+
+	globalFramebuffers.ldrFBO = new Framebuffer( "_ldr",
+			nvrhi::FramebufferDesc()
+			.addColorAttachment( globalImages->ldrImage->texture )
+			.setDepthAttachment( globalImages->currentDepthImage->texture ) );
+
+	globalFramebuffers.hdrFBO = new Framebuffer( "_hdr",
+			nvrhi::FramebufferDesc()
+			.addColorAttachment( globalImages->currentRenderHDRImage->texture )
+			.setDepthAttachment( globalImages->currentDepthImage->texture ) );
+
+	globalFramebuffers.postProcFBO = new Framebuffer( "_postProc",
+			nvrhi::FramebufferDesc()
+			.addColorAttachment( globalImages->currentRenderImage->texture ) );
+
+	globalFramebuffers.taaMotionVectorsFBO = new Framebuffer( "_taaMotionVectors",
+			nvrhi::FramebufferDesc()
+			.addColorAttachment( globalImages->taaMotionVectorsImage->texture ) );
+
+	globalFramebuffers.taaResolvedFBO = new Framebuffer( "_taaResolved",
+			nvrhi::FramebufferDesc()
+			.addColorAttachment( globalImages->taaResolvedImage->texture ) );
+
+	globalFramebuffers.envprobeFBO = new Framebuffer( "_envprobeRender",
+			nvrhi::FramebufferDesc()
+			.addColorAttachment( globalImages->envprobeHDRImage->texture )
+			.setDepthAttachment( globalImages->envprobeDepthImage->texture ) );
+
+	for( int i = 0; i < MAX_SSAO_BUFFERS; i++ )
+	{
+		globalFramebuffers.ambientOcclusionFBO[i] = new Framebuffer( va( "_aoRender%i", i ),
+				nvrhi::FramebufferDesc()
+				.addColorAttachment( globalImages->ambientOcclusionImage[i]->texture ) );
+	}
+
+	// HIERARCHICAL Z BUFFER
+	for( int i = 0; i < MAX_HIERARCHICAL_ZBUFFERS; i++ )
+	{
+		globalFramebuffers.csDepthFBO[i] = new Framebuffer( va( "_csz%d", i ),
+				nvrhi::FramebufferDesc().addColorAttachment(
+					nvrhi::FramebufferAttachment()
+					.setTexture( globalImages->hierarchicalZbufferImage->texture )
+					.setMipLevel( i ) ) );
+	}
+
+	globalFramebuffers.geometryBufferFBO = new Framebuffer( "_gbuffer",
+			nvrhi::FramebufferDesc()
+			.addColorAttachment( globalImages->gbufferNormalsRoughnessImage->texture )
+			.setDepthAttachment( globalImages->currentDepthImage->texture ) );
+
+	globalFramebuffers.smaaInputFBO = new Framebuffer( "_smaaInput",
+			nvrhi::FramebufferDesc()
+			.addColorAttachment( globalImages->smaaInputImage->texture ) );
+
+	globalFramebuffers.smaaEdgesFBO = new Framebuffer( "_smaaEdges",
+			nvrhi::FramebufferDesc()
+			.addColorAttachment( globalImages->smaaEdgesImage->texture ) );
+
+	globalFramebuffers.smaaBlendFBO = new Framebuffer( "_smaaBlend",
+			nvrhi::FramebufferDesc()
+			.addColorAttachment( globalImages->smaaBlendImage->texture ) );
+
+	for( int i = 0; i < MAX_BLOOM_BUFFERS; i++ )
+	{
+		globalFramebuffers.bloomRenderFBO[i] = new Framebuffer( va( "_bloomRender%i", i ),
+				nvrhi::FramebufferDesc()
+				.addColorAttachment( globalImages->bloomRenderImage[i]->texture ) );
+	}
+
+	globalFramebuffers.guiRenderTargetFBO = new Framebuffer( "_guiEdit",
+			nvrhi::FramebufferDesc()
+			.addColorAttachment( globalImages->guiEdit->texture )
+			.setDepthAttachment( globalImages->guiEditDepthStencilImage->texture ) );
+
+	CreateWorldScreenTarget();
+	if( !globalFramebuffers.ptWorldScreenAtlas )
+	{
+		auto worldScreen = WorldScreenDesc();
+		// The lower half holds RGB transmission for tiles using destination colour.
+		worldScreen.setWidth( globalFramebuffers.WorldScreenWidth * globalFramebuffers.WorldScreenColumns )
+			.setHeight( globalFramebuffers.WorldScreenPictureHeight + 1 )
+			.setIsRenderTarget( false ).setIsUAV( true );
+		auto* device = deviceManager->GetDevice();
+		globalFramebuffers.ptWorldScreenAtlas = device->createTexture( worldScreen );
+		if( globalFramebuffers.ptWorldScreenAtlas )
+		{
+			// Clear the generation row before publishing the first world.
+			const auto initialize = device->createCommandList();
+			initialize->open();
+			initialize->clearTextureFloat( globalFramebuffers.ptWorldScreenAtlas,
+				nvrhi::AllSubresources, nvrhi::Color( 0.f ) );
+			initialize->close();
+			device->executeCommandList( initialize );
+		}
+	}
+
+	globalFramebuffers.accumFBO = new Framebuffer( "_accum",
+			nvrhi::FramebufferDesc()
+			.addColorAttachment( globalImages->accumImage->texture ) );
+
+	Framebuffer::Unbind();
+}
+
+void Framebuffer::ReloadImages()
+{
+	backEnd.commandList->open();
+	globalImages->ldrImage->Reload( false, backEnd.commandList );
+	globalImages->currentRenderImage->Reload( false, backEnd.commandList );
+	globalImages->currentDepthImage->Reload( false, backEnd.commandList );
+	globalImages->currentRenderHDRImage->Reload( false, backEnd.commandList );
+	for( int i = 0; i < MAX_SSAO_BUFFERS; i++ )
+	{
+		globalImages->ambientOcclusionImage[i]->Reload( false, backEnd.commandList );
+	}
+	globalImages->hierarchicalZbufferImage->Reload( false, backEnd.commandList );
+	globalImages->gbufferNormalsRoughnessImage->Reload( false, backEnd.commandList );
+	globalImages->taaMotionVectorsImage->Reload( false, backEnd.commandList );
+	globalImages->taaFeedback1Image->Reload( false, backEnd.commandList );
+	globalImages->taaFeedback2Image->Reload( false, backEnd.commandList );
+	globalImages->taaResolvedImage->Reload( false, backEnd.commandList );
+
+	globalImages->smaaInputImage->Reload( false, backEnd.commandList );
+	globalImages->smaaEdgesImage->Reload( false, backEnd.commandList );
+	globalImages->smaaBlendImage->Reload( false, backEnd.commandList );
+
+	globalImages->shadowAtlasImage->Reload( false, backEnd.commandList );
+	for( int i = 0; i < MAX_SHADOWMAP_RESOLUTIONS; i++ )
+	{
+		globalImages->shadowImage[i]->Reload( false, backEnd.commandList );
+	}
+	for( int i = 0; i < MAX_BLOOM_BUFFERS; i++ )
+	{
+		globalImages->bloomRenderImage[i]->Reload( false, backEnd.commandList );
+	}
+	globalImages->guiEdit->Reload( false, backEnd.commandList );
+	globalImages->accumImage->Reload( false, backEnd.commandList );
+	backEnd.commandList->close();
+	deviceManager->GetDevice()->executeCommandList( backEnd.commandList );
+}
+
+void Framebuffer::Bind()
+{
+	if( backEnd.currentFrameBuffer != this )
+	{
+		backEnd.currentPipeline = nullptr;
+	}
+
+	backEnd.lastFrameBuffer = backEnd.currentFrameBuffer;
+	backEnd.currentFrameBuffer = this;
+}
+
+bool Framebuffer::IsBound()
+{
+	return backEnd.currentFrameBuffer == this;
+}
+
+void Framebuffer::Unbind()
+{
+	globalFramebuffers.swapFramebuffers[deviceManager->GetCurrentBackBufferIndex()]->Bind();
+}
+
+bool Framebuffer::IsDefaultFramebufferActive()
+{
+	return backEnd.currentFrameBuffer == globalFramebuffers.swapFramebuffers[deviceManager->GetCurrentBackBufferIndex()];
+}
+
+Framebuffer* Framebuffer::GetActiveFramebuffer()
+{
+	return backEnd.currentFrameBuffer;
+}
+
+void Framebuffer::AddColorBuffer( int format, int index, int multiSamples )
+{
+}
+
+void Framebuffer::AddDepthBuffer( int format, int multiSamples )
+{
+}
+
+void Framebuffer::AddStencilBuffer( int format, int multiSamples )
+{
+}
+
+void Framebuffer::AttachImage2D( int target, idImage* image, int index, int mipmapLod )
+{
+}
+
+void Framebuffer::AttachImageDepth( int target, idImage* image )
+{
+}
+
+void Framebuffer::AttachImageDepthLayer( idImage* image, int layer )
+{
+}
+
+void Framebuffer::Check()
+{
+}
+
+idScreenRect Framebuffer::GetViewPortInfo() const
+{
+	nvrhi::Viewport viewport = apiObject->getFramebufferInfo().getViewport();
+	idScreenRect screenRect;
+	screenRect.Clear();
+	screenRect.AddPoint( viewport.minX, viewport.minY );
+	screenRect.AddPoint( viewport.maxX, viewport.maxY );
+	return screenRect;
+}

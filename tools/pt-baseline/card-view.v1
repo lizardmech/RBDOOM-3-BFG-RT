@@ -1,0 +1,22 @@
+# Camera picture only. These rows never affect sampled light.
+# native EFFECTIVE_MATERIAL
+# glow PARTICLE ORIGINAL_ZERO_BASED_STAGE EXPECTED_EFFECTIVE_MATERIAL
+
+# Additive smoke/fog and materials with both luminous and atmospheric uses.
+native textures/particles/smokepuff
+native textures/particles/smokepuff2
+native textures/particles/smokepuff3
+native textures/particles/smokepuff4
+native textures/particles/sludgesmokepuff
+native textures/particles/smokepuffalpha
+native textures/particles/dustcloud
+native textures/particles/bioscansmoke
+native textures/sfx/outsidedustpass1
+native textures/sfx/bubble
+# Animated pickup indicator using local destination alpha.
+native itemhighlightflare
+
+# Verified spark and plasma stages using the shared dust image.
+glow hell_lavasparks 1 textures/particles/dustcloud
+glow enpro_plasmaburst 4 textures/particles/dustcloud
+glow enpro_plasma_tube_blue 0 textures/particles/dustcloud

@@ -1,0 +1,209 @@
+{
+  "prototype_root": "rbdoom-3-bfg-rt/neo/renderer/NVRHI",
+  "provenance": "Historical import paths are relative to the reference checkout parent. These are not runtime inputs.",
+  "sources": [
+    {
+      "path": "rbdoom-3-bfg-rt/neo/renderer/NVRHI/PathTraceCVars.cpp",
+      "sha256": "4fc18199daa1590013fa98d8b7e6f8293136da1e63888161e69a7a11e65b067f"
+    },
+    {
+      "path": "rbdoom-3-bfg-rt/neo/renderer/NVRHI/PathTraceDebugDumps.cpp",
+      "sha256": "e0e48f1b71c8b1bfe0313d6797b34ebc974759d3047732655c9199e7598b8574"
+    },
+    {
+      "path": "rbdoom-3-bfg-rt/neo/renderer/NVRHI/PathTraceDoomMaterialClassifier.cpp",
+      "sha256": "894dbf041d5ab0b958b35f231acb0c922fe336dfc68ca829b25d2416cfbf7d0a"
+    },
+    {
+      "path": "rbdoom-3-bfg-rt/neo/renderer/NVRHI/PathTraceDoomMaterialClassifierKernel.h",
+      "sha256": "8310522139ab8982ff13cbc0b4fd11647872ed81e2a963b87b1f3cee6fd5990c"
+    },
+    {
+      "path": "rbdoom-3-bfg-rt/neo/renderer/NVRHI/PathTraceMaterialTextureDiscovery.cpp",
+      "sha256": "ec769d35f156dd21184cbba4a7e149fef46e3fb7628dd53f69806dd82806c404"
+    }
+  ],
+  "functions": [
+    {
+      "file": "PathTraceDoomMaterialClassifier.cpp",
+      "function": "SmokeNameContainsAny",
+      "source_sha256": "1e37202f3cd4ec96b5f2cd0b3c5a24d490653862b99e1652c95369e45a61c747"
+    },
+    {
+      "file": "PathTraceDoomMaterialClassifier.cpp",
+      "function": "SmokeDrawStateIsAdditiveBlend",
+      "source_sha256": "4226188f3a39fdd1913e0ce2ebadfba6089aed04fb7b433df0e340dc9cda74a4"
+    },
+    {
+      "file": "PathTraceDoomMaterialClassifier.cpp",
+      "function": "SmokeStageIsAdditiveBlend",
+      "source_sha256": "fc44803282d8a1f65949b8262f162e8060d3654f20041bfa8db23dadef965298"
+    },
+    {
+      "file": "PathTraceDoomMaterialClassifier.cpp",
+      "function": "SmokeNameHasDefault0200Code",
+      "source_sha256": "93210f166ca3e4e7840395385167930aa7181775dd37be8c94c95bc175c699a8"
+    },
+    {
+      "file": "PathTraceDoomMaterialClassifier.cpp",
+      "function": "SmokeNameLooksAddDefault0200Texture",
+      "source_sha256": "b78f59bd4f6307b2278f1c440e38ab983ef7a9bfbceb38aa2b9a8af76b6df199"
+    },
+    {
+      "file": "PathTraceDoomMaterialClassifier.cpp",
+      "function": "SmokeStageIsFilterBlend",
+      "source_sha256": "7473c9b09bd3698f48bf5c2078f1737ee8c5bea59cdbe9433d1ca79c3631c62b"
+    },
+    {
+      "file": "PathTraceDoomMaterialClassifier.cpp",
+      "function": "SmokeStageIsRenderMap",
+      "source_sha256": "0593e191ee645b713ccdcb24ed1ca2b125d564dc5ea61043ffbeca9e065282e8"
+    },
+    {
+      "file": "PathTraceDoomMaterialClassifier.cpp",
+      "function": "CaptureSmokeTranslucentClassifierStageInput",
+      "source_sha256": "b3484f0d6222db08131f5a6c6cdeefb2061c2bb4b986548e6e1ecb7d68f2336d"
+    },
+    {
+      "file": "PathTraceDoomMaterialClassifier.cpp",
+      "function": "ResolveSmokeMaterialAlphaInfo",
+      "source_sha256": "2080e908b44b2cd13af140ff7aa2f3b4ca45f4bb07527d7ffc9a8d89e0fd2d64"
+    },
+    {
+      "file": "PathTraceDoomMaterialClassifier.cpp",
+      "function": "IsSmokeDetailDecalCardMaterial",
+      "source_sha256": "7a0d4dea66641c4ef08b9303eb9a2d9593a986ee4dbb15dec054b5b58a9a26aa"
+    },
+    {
+      "file": "PathTraceDoomMaterialClassifier.cpp",
+      "function": "IsSmokeAdditiveDecalMaterial",
+      "source_sha256": "85abcf0cd2e0a40526d1c2fb86516fa5f886b4c23e274b6b31d7adee67140db8"
+    },
+    {
+      "file": "PathTraceDebugDumps.cpp",
+      "function": "SmokeTextureUsageName",
+      "source_sha256": "92130574821f809816659a57edd7c42230d56c27b1650c6a8e23006706db9648"
+    },
+    {
+      "file": "PathTraceDebugDumps.cpp",
+      "function": "SmokeTextureColorFormatName",
+      "source_sha256": "7a44fcdec216e422667e26a6a709780dceea824a698236622db7583a74874710"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "SmokeTextureCodeHintName",
+      "source_sha256": "d768ccb96bab62598977d7e71e44d798fc36c5fa39195a206274b1287d842f37"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "SmokeTextureCodeHintFromImageName",
+      "source_sha256": "c3c817c09e86149254e6adc3a78b642e59770769fd1a58e6eae65d8f05c9d814"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "SmokeImageNameLooksSpecularSuffix",
+      "source_sha256": "3b201d1be4a2084cdc8a215b513601254ee902b8c3ae8946b464029e0e90e13a"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "SmokeStageConditionCanBeActive",
+      "source_sha256": "71284a2aa94a5dccdb4b176ade79725e071baf9e5574940be5130e56e2e4156e"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "FindSmokeImageByTextureCode",
+      "source_sha256": "23dfa6abd332f3be3fe137532002e65548bd690f5b1e51b365439c3504c5a6c1"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "FindSmokeImageBySpecularSuffix",
+      "source_sha256": "57b4e0220a86841efdecba6cd130eefc73fbe5305107024711acbf076fc2d242"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "FindSmokeImageByUsageAndFormat",
+      "source_sha256": "372bf248b7191971d0eea64688934eb61348af6d37ac55ca93cf262d7a041263"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "IsSmokePortalWindowFallbackMaterial",
+      "source_sha256": "701c5f82d65e0b2184818bb9e0266f55d5dbfbf1fce367c3e8010ed27c0ca68f"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "IsSmokeObjectGlassFallbackMaterial",
+      "source_sha256": "409fc211cb0dea57dc275c51a84e5523c9acb145fb5f92fb68854aa04dc7826c"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "IsSmokeTranslucentOverlayCardMaterial",
+      "source_sha256": "caf81d09b2890f1a3061ea9dc8ab2ae6ef61f2fd383e29c35c65a5673d9df2a2"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "FindSmokeDiffuseImage",
+      "source_sha256": "5fd54297268ae0f6a2cfb63cb8636b973b0b64d11bfbe079c804b9f1d77af081"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "FindSmokeNormalImage",
+      "source_sha256": "d6c1f4aaab2d397e6a5cb6c089add1e0474af2f65c5d01d568b14b825ef5592c"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "FindSmokeSpecularImage",
+      "source_sha256": "7b9e7c87b747ac92b0699a5422a5e6a51cd4dad2e0ccd9d1c5336b10b3320fd8"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "SmokeStageIsAdditiveOrGlowLike",
+      "source_sha256": "aff5026784b2aa5f8612308b1d684ae02a26df4d795e901af65de7421eb107e4"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "SmokeStageTextureIsAnimatedOrViewDependent",
+      "source_sha256": "3b808298942fcd39f08fc7a05ad64c3412a6fcf8e73849569afcb3e926bf1494"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "SmokeStageConstantColor",
+      "source_sha256": "0198058c70c02a8b93c2fea41c31c9456eb34ca3a82f96254152f65caad09cab"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "IsSmokeReflectiveEyewearMaterial",
+      "source_sha256": "321d92e9afe05e90a97d6069874da84124f999b78160132c57c23a75d6efd781"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "IsSmokeAbsorbingBlackMaterial",
+      "source_sha256": "88c9d58ac403e42cfbd8288dac73057cbcee2012355cffb02eb8a3e8ecebe519"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "FindSmokeMaterialFallbackAlbedo",
+      "source_sha256": "68fc35556756aa15d42b09dd490988841234d2325e5573143ff8608d172580aa"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "FindSmokeSkyEnvironmentImage",
+      "source_sha256": "884574197c869af5ec17ffccdf2ee72d93dc7a60f86d1130251564b927b4a193"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "FindSmokeEmissiveImage",
+      "source_sha256": "c3a92258cfe11cb887b8ec8296221c91b3bd57d34012e77bbfb123457e22c6f6"
+    },
+    {
+      "file": "PathTraceMaterialTextureDiscovery.cpp",
+      "function": "FindSmokeAlphaImage",
+      "source_sha256": "44a788f9aec6a79e0a37f042391395624db989012ba08f4f36293f977abe7d48"
+    }
+  ],
+  "allowed_adaptations": [
+    "Namespace/include boundary only for the frozen kernel and helper bodies",
+    "Classifier uses the identical pure kernel with call-local reuse instead of the prototype persistent thread-local name cache; scoped thread-local pointers are restored on every return or exception",
+    "FindSmokeEmissiveImage additionally returns its selected authored ordinal; image/color/candidate decisions unchanged. A diagnostic enumeration copy counts choices with the identical eligibility loop, replacing early successful returns with increments",
+    "Two selection CVars retain the prototype names/default zero; no GPU shader, lighting or ownership code imported"
+  ]
+}

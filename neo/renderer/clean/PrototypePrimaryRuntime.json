@@ -1,0 +1,58 @@
+{
+  "provenance": "Historical import paths are relative to the reference checkout parent. These are not runtime inputs.",
+  "sources": [
+    {
+      "path": "rbdoom-3-bfg-rt/neo/renderer/NVRHI/PathTraceRuntimeMaterialEvalKernel.h",
+      "sha256": "f9ef806c5b79b3823f8f05de21d513f89658a502ae882d99c32ba69706b13fbf"
+    },
+    {
+      "path": "rbdoom-3-bfg-rt/neo/renderer/NVRHI/PathTraceSceneCapture.cpp",
+      "sha256": "8ac98ddbfece8673e270bb4e13280e449145c1492381683f8b3e82e9a40ed547"
+    },
+    {
+      "path": "rbdoom-3-bfg-rt/neo/renderer/NVRHI/PathTraceMaterialFrameKernel.h",
+      "sha256": "1a8d8e7fad8cab659e06a56be6c39e973641e56c213dbac16413e072609f12dd"
+    }
+  ],
+  "functions": [
+    {
+      "file": "PathTraceRuntimeMaterialEvalKernel.h",
+      "function": "RtPathTraceRuntimeEvalRegister",
+      "sha256": "2256f122e9754ac0f18124a90d742433cafa2dc0f855d21914672fefd89e9883"
+    },
+    {
+      "file": "PathTraceRuntimeMaterialEvalKernel.h",
+      "function": "RtPathTraceRuntimeLuminance",
+      "sha256": "018639837aad71cb1fd3888b096415ef09f8227031d6d9f4e963340a4ed23947"
+    },
+    {
+      "file": "PathTraceRuntimeMaterialEvalKernel.h",
+      "function": "BuildPathTraceRuntimeMaterialEvalFromPod",
+      "sha256": "61ba77885d8a318b7a47ed86ae0edfe42c3ec4fb3f60b0972885b4ff67df3df6"
+    },
+    {
+      "file": "PathTraceSceneCapture.cpp",
+      "function": "SmokeDynamicEvalStageIsEmissiveLike",
+      "sha256": "c2c86c82ff0b76576beaf39bfeb591851792f8c8d1dc7f2729bc601cea13b1c6"
+    },
+    {
+      "file": "PathTraceSceneCapture.cpp",
+      "function": "SmokeRegisterDependsOnRuntime",
+      "sha256": "0db960bb09ad9472812b6461c977b736e813d12ff9aace6afa4a9fb9c438e982"
+    },
+    {
+      "file": "PathTraceSceneCapture.cpp",
+      "function": "SmokeStageUsesPerSurfaceMaterialState",
+      "sha256": "e0527296541744b6342fd031213a94ae1f99ee614bbd21b6ba62ccbdaddd4ca0"
+    },
+    {
+      "file": "PathTraceSceneCapture.cpp",
+      "function": "CapturePathTraceRuntimeMaterialStages",
+      "sha256": "d6d471a97efb6513fa32a389148d9a5339f3293a0dc410ae5fc70b21d37f15eb"
+    }
+  ],
+  "adaptations": [
+    "Namespace boundary only; scalar PODs/ordered-stage capacity and original evaluator/capture bodies unchanged",
+    "No identity registry, runtime cache, variant owner or binding/publication machinery copied"
+  ]
+}

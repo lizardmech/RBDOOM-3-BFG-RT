@@ -1,0 +1,1227 @@
+{
+  "recipes": [
+    {
+      "name": "combined",
+      "arguments": [
+        "-D",
+        "RCP_COMPACT_RESERVOIR=1",
+        "-D",
+        "RCP_REDUCED_BUFFERS=1",
+        "-D",
+        "UPT_REDUCED_BUFFERS=1",
+        "-D",
+        "RCP_CACHED_SKY=1",
+        "-D",
+        "RCP_LIGHT_TEMPORAL=1",
+        "-D",
+        "RCP_LIGHT_INITIAL_DEFERRED=1",
+        "-D",
+        "RCP_BASIC_TEMPORAL=1",
+        "-D",
+        "RCP_PRIMARY_NEE=1",
+        "-D",
+        "RCP_SKY_CENSUS=0",
+        "-D",
+        "RCP_SKY_STALE_TEST=0",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_cached_replica/replica_initial.slang",
+        "-target",
+        "spirv",
+        "-profile",
+        "sm_6_6",
+        "-entry",
+        "RcpInitialRayGen",
+        "-stage",
+        "raygeneration",
+        "-O3",
+        "-zero-initialize",
+        "-emit-spirv-directly",
+        "-matrix-layout-row-major",
+        "-fvk-use-scalar-layout",
+        "-fvk-use-entrypoint-name",
+        "-restrictive-capability-check",
+        "-capability",
+        "SPIRV_1_5",
+        "-capability",
+        "SPV_KHR_ray_query",
+        "-capability",
+        "SPV_KHR_ray_tracing",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_cached_replica",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_primary",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt04",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt03",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../.",
+        "-D",
+        "UPT04_CACHED_GI_BLUE_NOISE=1",
+        "-D",
+        "UPT04_PACKED_PRIMARY_RECEIVER=0",
+        "-D",
+        "UPT04_ONE_PATH_GEOMETRY=0",
+        "-D",
+        "UPT04_SKIP_PROCEDURAL_PRIMITIVES=1",
+        "-D",
+        "RCP_RECEIVER_V1=1",
+        "-D",
+        "UPT_RECEIVER_FULL_ATTRIBUTES=1",
+        "-D",
+        "UPT04_BEST_LIGHT_TABLE=1",
+        "-D",
+        "UPT04_PREPARED_CANDIDATE_METADATA=1",
+        "-D",
+        "UPT_RECEIVER_READ_ONLY=1",
+        "-D",
+        "UPT04_PREPARED_CANDIDATE_SERVICE=1",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_compact",
+        "-D",
+        "UPT_COMPACT_GEOMETRY=1",
+        "-D",
+        "UPT_COMPACT_RESTORED_WIDE=1",
+        "-D",
+        "UPT_COMPACT_HOT48=1",
+        "-D",
+        "RCP_SPLIT_STAGE=0",
+        "-D",
+        "RCP_EMITTER_PREPARED=1",
+        "-D",
+        "RCP_EMITTER_CANONICAL=1"
+      ]
+    },
+    {
+      "name": "direct",
+      "arguments": [
+        "-D",
+        "RCP_COMPACT_RESERVOIR=1",
+        "-D",
+        "RCP_REDUCED_BUFFERS=1",
+        "-D",
+        "UPT_REDUCED_BUFFERS=1",
+        "-D",
+        "RCP_CACHED_SKY=1",
+        "-D",
+        "RCP_LIGHT_TEMPORAL=1",
+        "-D",
+        "RCP_LIGHT_INITIAL_DEFERRED=1",
+        "-D",
+        "RCP_BASIC_TEMPORAL=1",
+        "-D",
+        "RCP_PRIMARY_NEE=1",
+        "-D",
+        "RCP_SKY_CENSUS=0",
+        "-D",
+        "RCP_SKY_STALE_TEST=0",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_cached_replica/replica_initial.slang",
+        "-target",
+        "spirv",
+        "-profile",
+        "sm_6_6",
+        "-entry",
+        "RcpInitialRayGen",
+        "-stage",
+        "raygeneration",
+        "-O3",
+        "-zero-initialize",
+        "-emit-spirv-directly",
+        "-matrix-layout-row-major",
+        "-fvk-use-scalar-layout",
+        "-fvk-use-entrypoint-name",
+        "-restrictive-capability-check",
+        "-capability",
+        "SPIRV_1_5",
+        "-capability",
+        "SPV_KHR_ray_query",
+        "-capability",
+        "SPV_KHR_ray_tracing",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_cached_replica",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_primary",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt04",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt03",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../.",
+        "-D",
+        "UPT04_CACHED_GI_BLUE_NOISE=1",
+        "-D",
+        "UPT04_PACKED_PRIMARY_RECEIVER=0",
+        "-D",
+        "UPT04_ONE_PATH_GEOMETRY=0",
+        "-D",
+        "UPT04_SKIP_PROCEDURAL_PRIMITIVES=1",
+        "-D",
+        "RCP_RECEIVER_V1=1",
+        "-D",
+        "UPT_RECEIVER_FULL_ATTRIBUTES=1",
+        "-D",
+        "UPT04_BEST_LIGHT_TABLE=1",
+        "-D",
+        "UPT04_PREPARED_CANDIDATE_METADATA=1",
+        "-D",
+        "UPT_RECEIVER_READ_ONLY=1",
+        "-D",
+        "UPT04_PREPARED_CANDIDATE_SERVICE=1",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_compact",
+        "-D",
+        "UPT_COMPACT_GEOMETRY=1",
+        "-D",
+        "UPT_COMPACT_RESTORED_WIDE=1",
+        "-D",
+        "UPT_COMPACT_HOT48=1",
+        "-D",
+        "RCP_SPLIT_STAGE=1",
+        "-D",
+        "RCP_DIRECT_SEPARATE_SHADOWS=1",
+        "-D",
+        "RCP_BEST_PAIR=1"
+      ]
+    },
+    {
+      "name": "path",
+      "arguments": [
+        "-D",
+        "RCP_COMPACT_RESERVOIR=1",
+        "-D",
+        "RCP_REDUCED_BUFFERS=1",
+        "-D",
+        "UPT_REDUCED_BUFFERS=1",
+        "-D",
+        "RCP_CACHED_SKY=1",
+        "-D",
+        "RCP_LIGHT_TEMPORAL=1",
+        "-D",
+        "RCP_LIGHT_INITIAL_DEFERRED=1",
+        "-D",
+        "RCP_BASIC_TEMPORAL=1",
+        "-D",
+        "RCP_PRIMARY_NEE=1",
+        "-D",
+        "RCP_SKY_CENSUS=0",
+        "-D",
+        "RCP_SKY_STALE_TEST=0",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_cached_replica/replica_initial.slang",
+        "-target",
+        "spirv",
+        "-profile",
+        "sm_6_6",
+        "-entry",
+        "RcpInitialRayGen",
+        "-stage",
+        "raygeneration",
+        "-O3",
+        "-zero-initialize",
+        "-emit-spirv-directly",
+        "-matrix-layout-row-major",
+        "-fvk-use-scalar-layout",
+        "-fvk-use-entrypoint-name",
+        "-restrictive-capability-check",
+        "-capability",
+        "SPIRV_1_5",
+        "-capability",
+        "SPV_KHR_ray_query",
+        "-capability",
+        "SPV_KHR_ray_tracing",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_cached_replica",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_primary",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt04",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt03",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../.",
+        "-D",
+        "UPT04_CACHED_GI_BLUE_NOISE=1",
+        "-D",
+        "UPT04_PACKED_PRIMARY_RECEIVER=0",
+        "-D",
+        "UPT04_ONE_PATH_GEOMETRY=0",
+        "-D",
+        "UPT04_SKIP_PROCEDURAL_PRIMITIVES=1",
+        "-D",
+        "RCP_RECEIVER_V1=1",
+        "-D",
+        "UPT_RECEIVER_FULL_ATTRIBUTES=1",
+        "-D",
+        "UPT04_BEST_LIGHT_TABLE=1",
+        "-D",
+        "UPT04_PREPARED_CANDIDATE_METADATA=1",
+        "-D",
+        "UPT_RECEIVER_READ_ONLY=1",
+        "-D",
+        "UPT04_PREPARED_CANDIDATE_SERVICE=1",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_compact",
+        "-D",
+        "UPT_COMPACT_GEOMETRY=1",
+        "-D",
+        "UPT_COMPACT_RESTORED_WIDE=1",
+        "-D",
+        "UPT_COMPACT_HOT48=1",
+        "-D",
+        "RCP_SPLIT_STAGE=2",
+        "-D",
+        "RCP_EMITTER_PREPARED=1",
+        "-D",
+        "RCP_EMITTER_CANONICAL=1"
+      ]
+    },
+    {
+      "name": "temporal",
+      "arguments": [
+        "-D",
+        "RCP_COMPACT_RESERVOIR=1",
+        "-D",
+        "RCP_REDUCED_BUFFERS=1",
+        "-D",
+        "UPT_REDUCED_BUFFERS=1",
+        "-D",
+        "RCP_CACHED_SKY=1",
+        "-D",
+        "RCP_LIGHT_TEMPORAL=1",
+        "-D",
+        "RCP_LIGHT_INITIAL_DEFERRED=1",
+        "-D",
+        "RCP_BASIC_TEMPORAL=1",
+        "-D",
+        "RCP_PRIMARY_NEE=1",
+        "-D",
+        "RCP_BASIC_SPATIAL=1",
+        "-D",
+        "RCP_SKY_CENSUS=0",
+        "-D",
+        "RCP_SKY_STALE_TEST=0",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_cached_replica/replica_temporal.slang",
+        "-target",
+        "spirv",
+        "-profile",
+        "sm_6_6",
+        "-entry",
+        "RcpTemporalRayGen",
+        "-stage",
+        "raygeneration",
+        "-O3",
+        "-zero-initialize",
+        "-emit-spirv-directly",
+        "-matrix-layout-row-major",
+        "-fvk-use-scalar-layout",
+        "-fvk-use-entrypoint-name",
+        "-restrictive-capability-check",
+        "-capability",
+        "SPIRV_1_5",
+        "-capability",
+        "SPV_KHR_ray_query",
+        "-capability",
+        "SPV_KHR_ray_tracing",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_cached_replica",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_primary",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt04",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt03",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../.",
+        "-D",
+        "UPT04_CACHED_GI_BLUE_NOISE=1",
+        "-D",
+        "UPT04_PACKED_PRIMARY_RECEIVER=0",
+        "-D",
+        "UPT04_ONE_PATH_GEOMETRY=0",
+        "-D",
+        "UPT04_SKIP_PROCEDURAL_PRIMITIVES=1",
+        "-D",
+        "RCP_RECEIVER_V1=1",
+        "-D",
+        "UPT_RECEIVER_FULL_ATTRIBUTES=1",
+        "-D",
+        "UPT04_PREPARED_CANDIDATE_METADATA=1",
+        "-D",
+        "UPT_RECEIVER_READ_ONLY=1",
+        "-D",
+        "UPT04_PREPARED_CANDIDATE_SERVICE=1",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_compact",
+        "-D",
+        "UPT_COMPACT_GEOMETRY=1",
+        "-D",
+        "RCP_EMITTER_PREPARED=1",
+        "-D",
+        "RCP_EMITTER_CANONICAL=1"
+      ]
+    },
+    {
+      "name": "shift",
+      "arguments": [
+        "-D",
+        "RCP_COMPACT_RESERVOIR=1",
+        "-D",
+        "RCP_REDUCED_BUFFERS=1",
+        "-D",
+        "UPT_REDUCED_BUFFERS=1",
+        "-D",
+        "RCP_CACHED_SKY=1",
+        "-D",
+        "RCP_LIGHT_TEMPORAL=1",
+        "-D",
+        "RCP_LIGHT_INITIAL_DEFERRED=1",
+        "-D",
+        "RCP_BASIC_TEMPORAL=1",
+        "-D",
+        "RCP_PRIMARY_NEE=1",
+        "-D",
+        "RCP_SKY_CENSUS=0",
+        "-D",
+        "RCP_SKY_STALE_TEST=0",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_cached_replica/replica_spatial_shift.slang",
+        "-target",
+        "spirv",
+        "-profile",
+        "sm_6_6",
+        "-entry",
+        "RcpSpatialShiftCompute",
+        "-stage",
+        "compute",
+        "-O3",
+        "-zero-initialize",
+        "-emit-spirv-directly",
+        "-matrix-layout-row-major",
+        "-fvk-use-scalar-layout",
+        "-fvk-use-entrypoint-name",
+        "-restrictive-capability-check",
+        "-capability",
+        "SPIRV_1_5",
+        "-capability",
+        "SPV_KHR_ray_query",
+        "-capability",
+        "SPV_KHR_ray_tracing",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_cached_replica",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_primary",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt04",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt03",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../.",
+        "-D",
+        "UPT04_CACHED_GI_BLUE_NOISE=1",
+        "-D",
+        "UPT04_PACKED_PRIMARY_RECEIVER=0",
+        "-D",
+        "UPT04_ONE_PATH_GEOMETRY=0",
+        "-D",
+        "UPT04_SKIP_PROCEDURAL_PRIMITIVES=1",
+        "-D",
+        "RCP_RECEIVER_V1=1",
+        "-D",
+        "UPT_RECEIVER_FULL_ATTRIBUTES=1",
+        "-D",
+        "UPT04_PREPARED_CANDIDATE_METADATA=1",
+        "-D",
+        "UPT_RECEIVER_READ_ONLY=1",
+        "-D",
+        "UPT04_PREPARED_CANDIDATE_SERVICE=1",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_compact",
+        "-D",
+        "UPT_COMPACT_GEOMETRY=1",
+        "-D",
+        "RCP_EMITTER_PREPARED=1",
+        "-D",
+        "RCP_EMITTER_CANONICAL=1"
+      ]
+    },
+    {
+      "name": "spatial",
+      "arguments": [
+        "-D",
+        "RCP_COMPACT_RESERVOIR=1",
+        "-D",
+        "RCP_REDUCED_BUFFERS=1",
+        "-D",
+        "UPT_REDUCED_BUFFERS=1",
+        "-D",
+        "RCP_CACHED_SKY=1",
+        "-D",
+        "RCP_LIGHT_TEMPORAL=1",
+        "-D",
+        "RCP_LIGHT_INITIAL_DEFERRED=1",
+        "-D",
+        "RCP_BASIC_TEMPORAL=1",
+        "-D",
+        "RCP_PRIMARY_NEE=1",
+        "-D",
+        "RCP_BASIC_SPATIAL=1",
+        "-D",
+        "RCP_SKY_CENSUS=0",
+        "-D",
+        "RCP_SKY_STALE_TEST=0",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_cached_replica/replica_spatial.slang",
+        "-target",
+        "spirv",
+        "-profile",
+        "sm_6_6",
+        "-entry",
+        "RcpSpatialCompute",
+        "-stage",
+        "compute",
+        "-O3",
+        "-zero-initialize",
+        "-emit-spirv-directly",
+        "-matrix-layout-row-major",
+        "-fvk-use-scalar-layout",
+        "-fvk-use-entrypoint-name",
+        "-restrictive-capability-check",
+        "-capability",
+        "SPIRV_1_5",
+        "-capability",
+        "SPV_KHR_ray_query",
+        "-capability",
+        "SPV_KHR_ray_tracing",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_cached_replica",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_primary",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt04",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt03",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../.",
+        "-D",
+        "UPT04_CACHED_GI_BLUE_NOISE=1",
+        "-D",
+        "UPT04_PACKED_PRIMARY_RECEIVER=0",
+        "-D",
+        "UPT04_ONE_PATH_GEOMETRY=0",
+        "-D",
+        "UPT04_SKIP_PROCEDURAL_PRIMITIVES=1",
+        "-D",
+        "RCP_RECEIVER_V1=1",
+        "-D",
+        "UPT_RECEIVER_FULL_ATTRIBUTES=1",
+        "-D",
+        "UPT04_PREPARED_CANDIDATE_METADATA=1",
+        "-D",
+        "UPT_RECEIVER_READ_ONLY=1",
+        "-D",
+        "UPT04_PREPARED_CANDIDATE_SERVICE=1",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_compact",
+        "-D",
+        "UPT_COMPACT_GEOMETRY=1",
+        "-D",
+        "RCP_EMITTER_PREPARED=1",
+        "-D",
+        "RCP_EMITTER_CANONICAL=1"
+      ]
+    },
+    {
+      "name": "emitter",
+      "arguments": [
+        "-D",
+        "RCP_COMPACT_RESERVOIR=1",
+        "-D",
+        "RCP_REDUCED_BUFFERS=1",
+        "-D",
+        "UPT_REDUCED_BUFFERS=1",
+        "-D",
+        "RCP_CACHED_SKY=1",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_cached_replica/prepare_emitter_weights.slang",
+        "-target",
+        "spirv",
+        "-profile",
+        "sm_6_6",
+        "-entry",
+        "PrepareEmitterWeights",
+        "-stage",
+        "compute",
+        "-O3",
+        "-zero-initialize",
+        "-emit-spirv-directly",
+        "-matrix-layout-row-major",
+        "-fvk-use-scalar-layout",
+        "-fvk-use-entrypoint-name",
+        "-restrictive-capability-check",
+        "-capability",
+        "SPIRV_1_5",
+        "-capability",
+        "SPV_KHR_ray_query",
+        "-capability",
+        "SPV_KHR_ray_tracing",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_cached_replica",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_primary",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt04",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt03",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../.",
+        "-D",
+        "UPT04_CACHED_GI_BLUE_NOISE=1",
+        "-D",
+        "UPT04_PACKED_PRIMARY_RECEIVER=0",
+        "-D",
+        "UPT04_ONE_PATH_GEOMETRY=0",
+        "-D",
+        "UPT04_SKIP_PROCEDURAL_PRIMITIVES=1",
+        "-D",
+        "RCP_RECEIVER_V1=1",
+        "-D",
+        "UPT_RECEIVER_FULL_ATTRIBUTES=1",
+        "-D",
+        "UPT04_BEST_LIGHT_TABLE=1",
+        "-D",
+        "UPT04_PREPARED_CANDIDATE_METADATA=1",
+        "-D",
+        "UPT_RECEIVER_READ_ONLY=1",
+        "-D",
+        "UPT04_PREPARED_CANDIDATE_SERVICE=1",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_compact",
+        "-D",
+        "UPT_COMPACT_GEOMETRY=1",
+        "-D",
+        "UPT_COMPACT_RESTORED_WIDE=1",
+        "-D",
+        "UPT_COMPACT_HOT48=1",
+        "-D",
+        "RCP_SPLIT_STAGE=0",
+        "-D",
+        "RCP_EMITTER_CANONICAL=1"
+      ]
+    },
+    {
+      "name": "best",
+      "arguments": [
+        "-D",
+        "RCP_COMPACT_RESERVOIR=1",
+        "-D",
+        "RCP_REDUCED_BUFFERS=1",
+        "-D",
+        "UPT_REDUCED_BUFFERS=1",
+        "-D",
+        "RCP_CACHED_SKY=1",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_cached_replica/replica_best_lights.slang",
+        "-target",
+        "spirv",
+        "-profile",
+        "sm_6_6",
+        "-entry",
+        "RcpPublishBestLights",
+        "-stage",
+        "compute",
+        "-O3",
+        "-zero-initialize",
+        "-emit-spirv-directly",
+        "-matrix-layout-row-major",
+        "-fvk-use-scalar-layout",
+        "-fvk-use-entrypoint-name",
+        "-restrictive-capability-check",
+        "-capability",
+        "SPIRV_1_5",
+        "-capability",
+        "SPV_KHR_ray_query",
+        "-capability",
+        "SPV_KHR_ray_tracing",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_cached_replica",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt_primary",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt04",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../slang_upt03",
+        "-I",
+        "@ROOT@/neo/shaders/slang_upt_cached_replica/../.",
+        "-D",
+        "UPT04_CACHED_GI_BLUE_NOISE=1",
+        "-D",
+        "UPT04_PACKED_PRIMARY_RECEIVER=0",
+        "-D",
+        "UPT04_ONE_PATH_GEOMETRY=0",
+        "-D",
+        "UPT04_SKIP_PROCEDURAL_PRIMITIVES=1",
+        "-D",
+        "RCP_RECEIVER_V1=1",
+        "-D",
+        "UPT_RECEIVER_FULL_ATTRIBUTES=1",
+        "-D",
+        "UPT_RECEIVER_READ_ONLY=1",
+        "-D",
+        "RCP_BEST_PAIR=1"
+      ]
+    },
+    {
+      "name": "primary",
+      "arguments": [
+        "@ROOT@\\neo\\shaders\\slang_upt_primary\\upt_primary_pass.slang",
+        "-I",
+        "@ROOT@\\neo\\shaders\\slang_upt_primary",
+        "-I",
+        "@ROOT@\\neo\\shaders\\slang_upt_compact",
+        "-DUPT_REDUCED_BUFFERS=1",
+        "-DUPT_COMPACT_GEOMETRY=1",
+        "-DUPT_RECEIVER_FULL_ATTRIBUTES=1",
+        "-target",
+        "spirv",
+        "-profile",
+        "sm_6_6",
+        "-O3",
+        "-zero-initialize",
+        "-emit-spirv-directly",
+        "-matrix-layout-row-major",
+        "-fvk-use-scalar-layout",
+        "-fvk-use-entrypoint-name",
+        "-capability",
+        "SPIRV_1_5",
+        "-capability",
+        "SPV_KHR_ray_tracing",
+        "-restrictive-capability-check",
+        "-entry",
+        "UptPrimaryRayGen",
+        "-stage",
+        "raygeneration",
+        "-entry",
+        "UptPrimaryAnyHit",
+        "-stage",
+        "anyhit",
+        "-entry",
+        "UptPrimaryClosestHit",
+        "-stage",
+        "closesthit",
+        "-entry",
+        "UptPrimaryMiss",
+        "-stage",
+        "miss"
+      ]
+    },
+    {
+      "name": "startup",
+      "arguments": [
+        "@ROOT@\\neo\\shaders\\slang_upt_primary\\upt_primary_pass.slang",
+        "-I",
+        "@ROOT@\\neo\\shaders\\slang_upt_primary",
+        "-I",
+        "@ROOT@\\neo\\shaders\\slang_upt_compact",
+        "-DUPT_REDUCED_BUFFERS=1",
+        "-DUPT_RECEIVER_FULL_ATTRIBUTES=1",
+        "-target",
+        "spirv",
+        "-profile",
+        "sm_6_6",
+        "-O3",
+        "-zero-initialize",
+        "-emit-spirv-directly",
+        "-matrix-layout-row-major",
+        "-fvk-use-scalar-layout",
+        "-fvk-use-entrypoint-name",
+        "-capability",
+        "SPIRV_1_5",
+        "-capability",
+        "SPV_KHR_ray_tracing",
+        "-restrictive-capability-check",
+        "-entry",
+        "UptPrimaryRayGen",
+        "-stage",
+        "raygeneration",
+        "-entry",
+        "UptPrimaryAnyHit",
+        "-stage",
+        "anyhit",
+        "-entry",
+        "UptPrimaryClosestHit",
+        "-stage",
+        "closesthit",
+        "-entry",
+        "UptPrimaryMiss",
+        "-stage",
+        "miss"
+      ]
+    },
+    {
+      "name": "hot48",
+      "arguments": [
+        "@ROOT@\\neo\\shaders\\slang_upt_compact\\upt_compact_expand_hot48.slang",
+        "-entry",
+        "main",
+        "-stage",
+        "compute",
+        "-I",
+        "@ROOT@\\neo\\shaders\\slang_upt_compact",
+        "-I",
+        "@ROOT@\\neo\\shaders\\slang_upt04",
+        "-target",
+        "spirv",
+        "-profile",
+        "sm_6_6",
+        "-O3",
+        "-emit-spirv-directly",
+        "-matrix-layout-row-major",
+        "-fvk-use-scalar-layout",
+        "-fvk-use-entrypoint-name",
+        "-capability",
+        "SPIRV_1_5",
+        "-restrictive-capability-check"
+      ]
+    },
+    {
+      "name": "nee",
+      "arguments": [
+        "@ROOT@\\neo\\shaders\\slang_upt_cached_gi\\upt_nee_cache_update.slang",
+        "-entry",
+        "main",
+        "-stage",
+        "compute",
+        "-I",
+        "@ROOT@\\neo\\shaders\\slang_upt_cached_gi",
+        "-I",
+        "@ROOT@\\neo\\shaders",
+        "-I",
+        "@ROOT@\\neo\\shaders\\slang_upt03",
+        "-I",
+        "@ROOT@\\neo\\shaders\\slang_upt04",
+        "-I",
+        "@ROOT@\\neo\\shaders\\slang_upt_reuse",
+        "-target",
+        "spirv",
+        "-profile",
+        "sm_6_6",
+        "-O3",
+        "-emit-spirv-directly",
+        "-matrix-layout-row-major",
+        "-fvk-use-scalar-layout",
+        "-fvk-use-entrypoint-name",
+        "-capability",
+        "SPIRV_1_5",
+        "-restrictive-capability-check"
+      ]
+    }
+  ],
+  "files": [
+    {
+      "relative": "neo/shaders/PathTraceUnifiedPtRandomDimensions.inc",
+      "sha256": "166d4b26f0bc7fdf8ef3e2d2fe7de0c18349fcbf5f7b9ccd69d78d7a29f12351"
+    },
+    {
+      "relative": "neo/shaders/slang_upt03/upt03_reservoir_contract.slang",
+      "sha256": "722165511432ff8c9d09ad2bed7379dc1cf6b5e503e3f3ebdf60f899bbbdc1b9"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_backend_rayquery.slang",
+      "sha256": "2d32d3bba0ab00fa55b2af2c54aa9ffceedeb9203d0cc6cfcb8b36a139c22dab"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_best_light_selection.slang",
+      "sha256": "9617913d5338d8a170f37b789e02ecca3faca07534b9b921a1a7cdba1bee4fb5"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_binary16.slang",
+      "sha256": "304af9d6220a77e5ce0bd51d9347d1fcb9446ce33f0f5725772e53216885a907"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_emissive_compact.slang",
+      "sha256": "8f0fb96d6da4bd680e970fc7c68f12cbd19c5eb62f016047dd8219f8201c3db3"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_emissive_lookup.slang",
+      "sha256": "6f71a2f07a32dd011e931d3ae645c94a84668382dacdb17922cd71613a3a0ac3"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_emissive_replay.slang",
+      "sha256": "d721c6cc6b9b38486833f9cedd502a430cea776d37ef690f401427cb804d1876"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_emitter_canonical.slang",
+      "sha256": "7ecd77b606dbe635c4733e4a0f8fa5da29f2cdc0d6a5d737d8863dc6b9499262"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_geometry_bindings.slang",
+      "sha256": "d6c5ec1492c48c4635d0a986269ee01caf4d4f2011a5c898b72d681b581f3a17"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_geometry_contract.slang",
+      "sha256": "56d90f9f594753f62c3355bac4e5cd06328df1eaea0505ae4bb18cdf00301e6e"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_geometry_decode.slang",
+      "sha256": "b0b10a7b1b97cc6bfdf9084761e54a005ce430744e8520d72bbc503756edfb8d"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_hit_contract.slang",
+      "sha256": "615d63c434daa2a7ffe1f74addb66add39f0d66cd8b8aa4d19758e3f3124230b"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_hot48.slang",
+      "sha256": "86649febcea5a8db252cca6af552281614faf3ce05436be62eaec1df7e4e7ec3"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_initial_bindings.slang",
+      "sha256": "3edb9ae58ecda4236cbd4e8bca3186baa155318bc5c9fafc63ba07fe44059d58"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_initial_control.slang",
+      "sha256": "dfe6141d83dd915ec656d8056ec8a8fdd3a0935e8364c91567a0bcea554d7548"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_initial_direct.slang",
+      "sha256": "aa36afc8fdfaca1cbb61e824df2ebb249f3891ad1cc2f2df7173e693be5326a5"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_initial_light_selection.slang",
+      "sha256": "48e52796ec6e5fc13918059c8b8b1240624018fb6cc46709f4e731e67aec7bac"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_initial_previous_best.slang",
+      "sha256": "21456c091efccad878e5ffb2806ef99777a5e04916c3ab2af88c60df12c57017"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_initial_random.slang",
+      "sha256": "8d1c050f21b4546b38ad10aec0df55128676270e589f68db2c0590f2d144753d"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_initial_work_contract.slang",
+      "sha256": "c86a36b70ca19e8751f833cb356801e0bb07f84af547505b9ac06fc75e16bb0d"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_light_contract.slang",
+      "sha256": "956d91b7aa8ea84b11bf6b85c3bec387a4a4ff9ceff73c5bc43ee2d28da97fa8"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_light_tile_contract.slang",
+      "sha256": "9a23788dd38e401fd5356b0b445d82174b9023343cade1a97402c1dc0d9c1035"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_local_light_evaluation.slang",
+      "sha256": "1202de80c378c32f2e5fa5444b1f1e2215638ae9cd7ee7216cdd1ea79a3c8d6d"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_local_light_proposal.slang",
+      "sha256": "137e3880e62bcf524f1c54abc00f680ba95f6e767ce9c017608738cd651efa7e"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_material_alpha_clip.slang",
+      "sha256": "9c7c3cd5c563134bbd2b7b7168d4073f0a13d70d128798a55f0fc41ac136c94e"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_material_classifier.slang",
+      "sha256": "826390742bf692f36c3d8f8605a546f1ef53453d21f3985f5d6a5c9388e4f78b"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_material_contract.slang",
+      "sha256": "d7dd993abee6988e715ebf6c74d9c7246a295e543eb76c6611ce48c77f331217"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_material_emission.slang",
+      "sha256": "c18a25d99c97b0f5b717a37e4e88b1d3d363152c710838f1dd45219a0ecb2123"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_material_live_contract.slang",
+      "sha256": "fcfadb52f1f3f4169f26ba52f270e12ef81dda91f356a0555541a870861991b1"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_material_primary_live.slang",
+      "sha256": "ae36c8c1a3927b3ee927ce1605eea49ac06d14c1711e7970d7e0d3cde13653ae"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_material_provider_contract.slang",
+      "sha256": "e9c06096f8dc4b331f7a283558257dd59d6173dbc8681b5be43139c1acf0c2be"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_material_set_live_probe.slang",
+      "sha256": "39a5bd11909c4b2a3ddec0e30a0d683716149fa61d9477b126b09efeb7a99b59"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_path_event_contract.slang",
+      "sha256": "5dc552cba02981dfd400ed8593aeb7601ea1c08b39c7304d2cb520735055db8e"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_primary_history_sidecar.slang",
+      "sha256": "c692a5a32fe1bf21a33adb5b82dbacb956f033b90b02331b50f81aa63f9113de"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_primary_image.slang",
+      "sha256": "e4166339566b4d5db3b1ea03926a36b6087e53e2e88ed35bea4e48c66a7e39a7"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_primary_surface_live_contract.slang",
+      "sha256": "dfa7be01e2b7bb93ca419e4e6c8db95a1b814f09c0e1ac6d419b5f8477e96661"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_random_blue_noise.slang",
+      "sha256": "11a355426d484b76701ddf63b1df473dd12f976af2393326f6f265905e57bb6b"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_random_contract.slang",
+      "sha256": "eeec6afea645af4b1c9c2de7d916dd15ef7a6493bd5758bfc440ff82d129319c"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_random_white_hash.slang",
+      "sha256": "9381c7c6485dd4d4c63542f8b5a07fa22e476240be3b85e6ebd10d6207dac8dc"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_replay_random.slang",
+      "sha256": "3df5427f0d013bbce0c5cf9eabe0d2803d2c665bed456b2c78dfee61a29c259a"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_reservoir_image.slang",
+      "sha256": "713a3590b526d31808f68fa5a1b8e896aca0d14e5fa3504347e62b095c5e4b09"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_resolved_emissive.slang",
+      "sha256": "93a13589cb956e64c0d5ec10564bf328480022f0efb3dc29c90dfe5f43b844ca"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_surface_contract.slang",
+      "sha256": "15035ac67ed1bc137d40b2afbcdf609dd29d9e9b1604a59103ea224fd2c6bd81"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt04_transport_initial_bounded.slang",
+      "sha256": "624f55a6f7bc270a7135ff7d5a2e427bdc6d62f264601e3cfb9a11932f8115ee"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt05_material_openpbr.slang",
+      "sha256": "98ff0a82a1de623481c91ad884ad346473c8ca92436d4ff1b3fd0420812cbe2b"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt05_material_set_openpbr.slang",
+      "sha256": "1850c9edad89653c5424060f16c97934c4d5c9e6d24c86308f776cb9fa3b0e8e"
+    },
+    {
+      "relative": "neo/shaders/slang_upt04/upt_nee_cache_core.slang",
+      "sha256": "ddcad59e7b539761e9f53d7d8984e64c5f61c9d15b31f56cae36f7123e9bd479"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_gi/upt_nee_cache_update.slang",
+      "sha256": "89eab7f642f5f609809030fae19a437ec82a246f2418cdd00360f44226d58d4b"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/prepare_emitter_weights.slang",
+      "sha256": "240a214b978b235286f61a29dde8450fd0edf693eac6063f28d162c10e014b56"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_basic_spatial.hlsli",
+      "sha256": "f08af7b768d77139a2e8fb641fcbbd675d2dc920f733e546e4e94855a544d699"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_basic_temporal.hlsli",
+      "sha256": "2e55a17e984f9f181e49b74cca3aa146769768e72c2d978f17974c3914ff2558"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_basic_zero.hlsli",
+      "sha256": "07b5dd04dd675e876e5808435d1dfa5ee617ac0efbf4841d68322f75bbaf1a92"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_best_lights.slang",
+      "sha256": "1b783ffc5cbe1194d2b9cee33ab9a865cfd32c3bdbe1b980fc35ee3404bcd369"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_buffers.slang",
+      "sha256": "a61a5948e60cef5bd08e2aba67d03df37be485fbe037315361e0dc8a533e9df6"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_direct.slang",
+      "sha256": "47d4674a9805f46bd7539d7e8cc6944723d30e58a5fbfcf258707ced23132218"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_emitter_trace.slang",
+      "sha256": "488179fa187eac6d48899ffc3a4219046589c986083fc0d19a20505ad29d7936"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_global_proposal.hlsli",
+      "sha256": "35386d8f346902a5006edaf05b284de68690e0fd5c0580d097fd1e659b2e5de6"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_initial.slang",
+      "sha256": "aa082ba4116ddbdf7ff5abb55dd1771693e4f9626bd752c79afaf33d11d69a09"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_light.slang",
+      "sha256": "fcfc297a6ac5e2d140fda0a92db2a2b8d36f79879d48bc8a1904fda07bc53457"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_light_temporal.hlsli",
+      "sha256": "1b5644a911514b0f61214cf8a836491ab48fe8eb476c9ccb8a837582707382dc"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_light_work.hlsli",
+      "sha256": "25230b19b064e7470319a6e880744c02dde18749682096983f2c2aaf0d1fdf81"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_material.slang",
+      "sha256": "7c1ca228bfd451a69e5f6d64f419a0de15f25a8d6c2abbb8583c1040f4491bf8"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_path.slang",
+      "sha256": "0a2f44d38c41937f87d61173dd22f48b8e15435c9900629be914c10202daed1b"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_primary_nee.slang",
+      "sha256": "fdd118657d3e55c2965c2930f5f9284796a239638ae904e855bc2a1acc2d4af2"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_reuse_probe.hlsli",
+      "sha256": "6d875c86b5894110e9375a9bfd4b033144bbaa885bdb7ff5a2416d480d52d430"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_scene.slang",
+      "sha256": "1a2b76e0e9b18d3e55aa148e92fbfb39e2dff8c97039c736528a9f391be0b9e3"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_spatial.slang",
+      "sha256": "705cb458d559a46d05dffa99cbaa3220b887f8cce9199987e344bae1d0b17bab"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_spatial_common.slang",
+      "sha256": "32222125aec665863896780665a76a8becac0595173145525adbf0554e7457b1"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_spatial_shift.slang",
+      "sha256": "6b28323ff70a7c0df0fb242bad5f53bf31099794ae5b81508c111ed1f11f83f1"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_temporal.slang",
+      "sha256": "44a7c12bdc3a0803a72a745fd77ac935cab00215a7578f8802cbfaeb50d536d7"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_cached_replica/replica_types.slang",
+      "sha256": "e1ca4f72599e507756996b7aa1b34f43c9ea2f1af5cbb3c6bd49737ecdbb6a13"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_compact/upt_compact_access.slang",
+      "sha256": "2ea46ee1ab461c269a9efdfba28bd95a0fe43c14abc572cae4ad8cc5acb198cb"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_compact/upt_compact_binding.slang",
+      "sha256": "20f4a79df706e91d50892ecaa95e371f7f105daf01bd2c98818509cc81806b61"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_compact/upt_compact_codec.slang",
+      "sha256": "b8a3d81a04c600bfc8b48d32edc4d183106db67664324a1c41d1efaab14c9fcc"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_compact/upt_compact_expand_hot48.slang",
+      "sha256": "942e6c2fb2ff7f5ecd13e2d4d932ed2117779c91849ce9a345a2f3a8873d72b9"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_compact/upt_compact_raw.slang",
+      "sha256": "08f8710455af26adaf150101a9ff5eb2b798358b0f7aaa31e1f8ca6a4bffd826"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_contract.hlsli",
+      "sha256": "f0638611cfa21581e6eeea4c65b9de53d1f775dc893cc579b167c45bbfc6b199"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_primary_binary16.slang",
+      "sha256": "c00e357593dc4f58e4b7c06a86275f9abe0ba2ab9efde3477f3e03b3ba869968"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_primary_controls.hlsli",
+      "sha256": "5901e8bfeb4c3215559d4371dc35a946fd6bbb54fe32d989ac124eed467c10d9"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_primary_coverage.slang",
+      "sha256": "6860299019f65d9beedd6d0aa38ccab7f93166425597b8fc015006f08c7b78e1"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_primary_fallback.slang",
+      "sha256": "742b24698210bc5e2b152dc429e97453e8a588e6bda40afab574b85cdb3df36e"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_primary_geometry.slang",
+      "sha256": "bf671170c348db917340f193217937bfcd5fd8fa5536a7b0ff74bdfa2643b0db"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_primary_material.slang",
+      "sha256": "ebfa165274aff7c207ab4ad14c6794d565e4c044e9de1eacc1e2a11c5f13d179"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_primary_motion.slang",
+      "sha256": "244c1eb535e7eca6032c8529260abbe0ec6dfbed40b1e12105f8748d8ffbd563"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_primary_pass.slang",
+      "sha256": "def2c9766a67a42b92a554958bfdeeaddd04b608f9ae57c212c20e4d908b046a"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_primary_publication.slang",
+      "sha256": "497921ec22b1c6176da7249472f6a11dd0f171e2d9f04e1e95233312b7ef0adc"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_primary_response.slang",
+      "sha256": "914a1bd1be07f28332927d2ad0276e46ea6d0a77474315b03e539e437bddbbcc"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_primary_surface.slang",
+      "sha256": "613edb42789f86dd10b18601cade63da5cff7048aa4c800e9632398f64c616e2"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_primary_texture.slang",
+      "sha256": "67c301e33044b77e5c15b4c76ed17103a806968082e660dda5780f1f98784a4d"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_primary_trace.slang",
+      "sha256": "abdf9624353368b13f05e97e87a736a4f74b092c96d4b5c7866a75e35a1534c8"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_receiver_codec.hlsli",
+      "sha256": "e736dbf6aee40f0eff35aec6069b8fd15e77054941818897056ce7050aea316f"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_receiver_contract.slang",
+      "sha256": "d22ee0a540b13c84557a7c0bb131332e9f6bd30c0118ba70aaf123c2d9faf445"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_receiver_images.hlsli",
+      "sha256": "a5b6bac1fe87601b93d4333be8d7c5491514b5331363368a330e4a9fac1d7384"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_receiver_images.slang",
+      "sha256": "869774c14e01f93452b13c2362e1cd04ffb18da8c2d1e58c5a045e2674c71903"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_receiver_legacy_adapter.hlsli",
+      "sha256": "f2bd9772c1b2c6e051228a1074fd006527eecc966ca38ff33123a10a3acdae28"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_scene_bindings.slang",
+      "sha256": "9fe0a6dd064f4b65527c8695f6729e9fe5c2f56353acb861c87981467922142b"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_scene_contract.slang",
+      "sha256": "5bff9990a6854e9cb45af91d0d72ee340a2f67b6edf4e714d08e8f1b91eaf3f8"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_scene_geometry.slang",
+      "sha256": "2c5817c6aa7a15d8e9d93b26448489931c999829de42a593188d8951601efecf"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_secondary_candidate.slang",
+      "sha256": "7145e7c2616177a4265a67a65496681652537df6ca096a6f0e112c617a61574a"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_secondary_metadata.slang",
+      "sha256": "505a29060f3004be4a10b9e893cdc90bdf5a120eac678844462d6ebd98029585"
+    },
+    {
+      "relative": "neo/shaders/slang_upt_primary/upt_sky_material.slang",
+      "sha256": "b0a86eea8670db892c6ba3985661814f352aa040522b9c72e5144ece14e730b2"
+    }
+  ],
+  "provenance": "Historical import hashes only. BuildPtShaders.py reads recipes and compiles the current checkout.",
+  "source_root": "rbdoom-3-bfg-rt-prototype",
+  "recipe_source_sha256": "dfb85b89d369baf7fd4fa93f5f58fa83ee193287ef9f0350d92e7f49c0b32bec",
+  "route_cmake_sha256": "2e93ee7457d36f1f9e12016d7a9d9d65be0cb48f339503ba912cef01d7a9e8c8"
+}

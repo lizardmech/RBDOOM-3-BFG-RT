@@ -1,0 +1,3 @@
+# Stock material intent for additive artwork whose blend alone is ambiguous.
+# Used by several smoke stages, including the puffs inside firejet.prt.
+appearance textures/particles/smokepuff
