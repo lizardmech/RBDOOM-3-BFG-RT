@@ -85,14 +85,14 @@ AdmissionError PreflightNativeSphere(RootStamp, const idRenderLightLocal &,
 AdmissionError EvaluateNativeSphere(RootStamp, const idRenderWorldLocal &, const idRenderLightLocal &,
     InstanceHandle, uint64_t revision, const NativeGameLightOwner *, const renderView_s &,
     const NativeAdmissionLimits &, const NativePortalDomain *, NativeSphereLight &,
-    std::array<float, 3> *nativeRgb = nullptr);
+    std::vector<float> &evaluated, std::array<float, 3> *nativeRgb = nullptr);
 AdmissionError CaptureCompiledLights(idRenderWorldLocal &, const renderView_s &,
     const NativeAdmissionLimits &, const NativePortalRequest &, uint64_t adjacency,
     std::shared_ptr<const CompiledLightFrame> &, const idWeapon *viewWeapon = nullptr,
     UnifiedShadingCache *shading = nullptr, UnifiedShadingAppend *append = nullptr,
     TransientCardFrame *cards = nullptr, const connected::CompiledWorldPublication *compiled = nullptr,
     const SparseRigidEntityTable *rigid = nullptr, const RigidModelCache *rigidCache = nullptr,
-    const UnifiedSkinnedFrameUpdate *skin = nullptr);
+    const UnifiedSkinnedFrameUpdate *skin = nullptr, uint64_t *effectUs = nullptr);
 struct NativeWorldSource {
   struct SurfaceImage {
     const idImage *identity = nullptr;

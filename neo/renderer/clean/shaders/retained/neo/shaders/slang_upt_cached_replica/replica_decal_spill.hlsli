@@ -53,13 +53,12 @@ float3 RcpDecalLocalPoint(uint transform,float3 point)
         dot(p,asfloat(gUptDecalRows[transform+2u])));
 }
 
-float3 RcpFreshDecalSpill(uint2 pixel,Upt04PrimarySurfaceRecord primary)
+float3 RcpFreshDecalSpill(uint2 pixel,Upt04PrimarySurfaceRecord primary, RcpSurface receiver)
 {
     if (!RcpFreshDecalEnabled() || !(gUpt04Control.emissiveScale>0.0)) return 0.0;
     const uint2 table=RcpDecalSpillDirectory();
     if (table.y==0u || (primary.materialAndSurface.z&0x40000u)!=0u) return 0.0;
     const uint index=pixel.y*RcpDimensions().x+pixel.x;
-    const RcpSurface receiver=RcpSurfaceFromPrimary(primary,index);
     if (!receiver.valid) return 0.0;
     const uint seed=RcpHash(index ^ RcpHash(gRcpSettings.frame) ^ 0x6c8e9709u);
     const uint draw=min(uint(RcpRandom(seed,0u,0u)*float(table.y)),table.y-1u);

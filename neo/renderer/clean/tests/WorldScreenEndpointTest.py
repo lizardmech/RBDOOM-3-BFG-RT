@@ -34,6 +34,13 @@ RWStructuredBuffer<uint4> result;
 [numthreads(1,1,1)]
 void checkScreenEndpoint()
 {
+    // The last case replaces the synthetic first face with a projected directory.
+    if (gUptDecalRows[0].x==37u) {
+        result[0]=uint4(UptFindProjectedDecal(0x800064u,7u),
+            UptFindProjectedDecal(30u,55u), UptFindProjectedDecal(61u,55u),
+            UptFindProjectedDecal(29u,55u));
+        return;
+    }
     const float3 receiver = float3(0, 3, 0);
     for (uint face = 0; face < 2; ++face) {
         const uint row = face * kUptScreenRowsPerTile;
@@ -336,6 +343,15 @@ def verify(library, layout):
     # Holstered/absent view has no current weapon tiles even with old rows.
     struct.pack_into("I", screen_rows, weapon_base * 16 + 12, 0)
     assert run()[4] == (0, 0, 0, 0)
+
+    # Bucket 100 maps to canonical owner 0. Owner 30 uses the top bit.
+    # Its hash collision with 61 must still fail the exact directory lookup.
+    struct.pack_into("I", screen_rows, 0, 37)
+    struct.pack_into("4I", screen_rows, 38*16, 0, 107, 0, 0)
+    struct.pack_into("4I", screen_rows, 39*16, 30, 55, 0, 0)
+    for flags in (0, 1, 0x80000002, 0x80000003):
+        struct.pack_into("4I", screen_rows, 37*16, 2, 0, 0, flags)
+        assert run()[0] == (1, 2, 0, 0)
 
 
 def main():

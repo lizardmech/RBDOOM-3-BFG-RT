@@ -66,7 +66,9 @@ const char* renderLogMainBlockLabels[] =
 	ASSERT_ENUM_STRING( MRB_COMPILED_DIRECT,                 23 ),
 	ASSERT_ENUM_STRING( MRB_COMPILED_PATH,                   24 ),
 	ASSERT_ENUM_STRING( MRB_COMPILED_REUSE,                   25 ),
-	ASSERT_ENUM_STRING( MRB_TOTAL,                           26 )
+	ASSERT_ENUM_STRING( MRB_COMPILED_SPATIAL,                 26 ),
+	ASSERT_ENUM_STRING( MRB_COMPILED_OPTICS,                  27 ),
+	ASSERT_ENUM_STRING( MRB_TOTAL,                           28 )
 };
 
 extern uint64 Sys_Microseconds();

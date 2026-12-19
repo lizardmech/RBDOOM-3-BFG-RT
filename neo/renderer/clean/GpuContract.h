@@ -214,6 +214,13 @@ inline constexpr uint32_t WorldScreenFirstChart = 4096u - WorldScreenTiles;
 // Projected charts use receiver bits 4..15 and 28. This is independent of
 // the permanent chart ID, the screen tile range and raw triangle flags.
 inline constexpr uint32_t CompiledProjectedDecalCharts = 8191u;
+// Projected directory .w: bit zero controls wet sky replay. The remaining
+// bits conservatively index owners, never individual charts or spill sources.
+// Match UptFindProjectedDecal after static bucket canonicalization.
+inline constexpr uint32_t ProjectedWetFlag = 1u;
+inline constexpr uint32_t ProjectedOwnerBit(uint32_t instance) {
+    return 2u << (instance % 31u);
+}
 static_assert(1u + 7u * CompiledProjectedDecalCharts <= CompiledProjectedDecalRows);
 
 struct DecalReceiverRange {

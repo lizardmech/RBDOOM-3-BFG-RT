@@ -5,6 +5,9 @@ import upt05_material_openpbr;
 // Selected CachedPaths estimator, independently implemented from the documented
 // cache factorization and support rules. Native services own all scene work.
 import replica_types;
+#ifdef RCP_PRIMARY_RESIDUAL
+import replica_buffers;
+#endif
 import replica_material;
 import replica_scene;
 import replica_light;
@@ -143,7 +146,7 @@ public float RcpSpecularDistance(RcpSurface next, float distance)
 // This singular path has no continuous competitor at the first vertex.
 // Its endpoint is shaded once, outside temporal reservoirs. Finite mesh
 // emission and BSDF-only artwork are disjoint in RcpTraceScatter.
-float3 RcpExactReflection(RcpSurface primary, uint seed, out float hitDistance)
+public float3 RcpExactReflection(RcpSurface primary, uint seed, out float hitDistance)
 {
     hitDistance = 0.0f;
     float3 ray;
@@ -211,7 +214,15 @@ public RcpReservoir RcpProduce(RcpSurface surface,uint seed,out bool transientEn
     if(!surface.valid) {RcpLWCount(1u);return winner;}
     RcpLWCount(2u);
     if (surface.deltaPrimary) {
+#ifdef RCP_PRIMARY_RESIDUAL
+        // Simplified reflections cannot set deltaPrimary, so no scratch
+        // read is possible when the host skips the mirror dispatch.
+        const float4 mirror = asfloat(gRcpFresh[surface.pixelIndex].a);
+        directBsdf = mirror.xyz;
+        specularDistance = mirror.w;
+#else
         directBsdf = RcpExactReflection(surface,seed,specularDistance);
+#endif
         bool hasDiffuse = any(surface.albedo > 0) && RcpMax3(surface.F0) < 1.0f;
 #ifdef UPT_COMPILED_DECALS
         hasDiffuse = hasDiffuse || (surface.decal.marked && any(surface.decal.diffuse > 0));
@@ -373,7 +384,15 @@ public RcpReservoir RcpProduce(RcpSurface surface,uint seed,out bool transientEn
         }
         if(!(RcpPdfJoint(surface,sampled,lobe)>0)) break;
         RcpSurface next; float3 direction; float distance;
-        if(!RcpTraceScatter(surface,sampled,next,direction,distance,RcpNativeEmissionEnabled())) break;
+        // Keep this in sync with the continuation checks below. The first
+        // reflection, a reusable zero or another scatter needs full shading.
+        bool terminalOnly=vertex>1u && vertex>=gRcpSettings.depth &&
+            (vertex==maxVertex || (!freshTail && (previousLobe!=RcpSpecular ||
+              lobe!=RcpSpecular || !RcpGlossyFace(surface))));
+#if RCP_BASIC_TEMPORAL
+        terminalOnly=terminalOnly && !zeroSupported;
+#endif
+        if(!RcpTraceScatter(surface,sampled,next,direction,distance,RcpNativeEmissionEnabled(),terminalOnly)) break;
         RcpTraceValue(150u,direction);RcpTraceValue(151u,next.pos);RcpTraceValue(152u,next.ns);RcpTraceValue(153u,next.albedo);RcpTraceValue(154u,next.F0);RcpTraceValue(155u,float3(next.roughness,next.pSpec,distance));
         float joint=RcpPdfJoint(surface,direction,lobe);
         float3 response=RcpEvalLobe(surface,direction,lobe);RcpTraceValue(160u,response);RcpTraceValue(161u,float3(joint,0,0));

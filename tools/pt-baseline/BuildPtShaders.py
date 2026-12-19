@@ -47,7 +47,11 @@ def main():
                             "-I", retained + "/neo/shaders/slang_upt04"))
         elif name in ("path", "temporal", "spatial"):
             defines.append("-DRCP_FRESH_SKY=1")
-        stage(name, tag + "-front-cutout-visible-sky", defines)
+        variant = tag + "-front-cutout-visible-sky"
+        stage(name, variant, defines)
+        if name == "path":
+            stage(name, variant + "-mirrors", [*defines, "-DRCP_PRIMARY_MIRRORS=1"])
+            stage(name, variant + "-residual", [*defines, "-DRCP_PRIMARY_RESIDUAL=1"])
     stage("path", "world-screen-pack", probe="WorldScreenPack.slang")
     glass = (merged, no_shadow, "-DUPT_COMPILED_FRONT_CUTOUT=1",
              "-DUPT_COMPILED_VISIBLE_SKY=1", "-DUPT_COMPILED_DECALS=1",

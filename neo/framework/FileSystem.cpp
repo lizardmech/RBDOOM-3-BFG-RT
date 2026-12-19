@@ -179,6 +179,7 @@ public:
 	virtual findFile_t		FindFile( const char* path );
 	virtual bool			FilenameCompare( const char* s1, const char* s2 ) const;
 	virtual int				GetFileLength( const char* relativePath );
+	int						ProbeFileLength( const char* relativePath, idFile** keepLoose );
 	virtual sysFolder_t		IsFolder( const char* relativePath, const char* basePath = "fs_basepath" );
 	// resource tracking
 	virtual void			EnableBackgroundCache( bool enable );
@@ -449,6 +450,11 @@ idFileSystemLocal::GetFileLength
 */
 int idFileSystemLocal::GetFileLength( const char* relativePath )
 {
+	return ProbeFileLength( relativePath, NULL );
+}
+
+int idFileSystemLocal::ProbeFileLength( const char* relativePath, idFile** keepLoose )
+{
 	idFile* 	f;
 	int			len;
 
@@ -494,8 +500,31 @@ int idFileSystemLocal::GetFileLength( const char* relativePath )
 
 	len = ( int )f->Length();
 
-	delete f;
+	// A length probe has already opened the loose file at offset zero. Keep
+	// it for the read unless a second open must update a manifest or copy.
+	if( keepLoose && !fs_buildResources.GetBool() && !fs_copyfiles.GetBool() )
+	{
+		*keepLoose = f;
+	}
+	else
+	{
+		delete f;
+	}
 	return len;
+}
+
+idFile* OpenFileReadWithSizePreflight( const char* relativePath, uint64 maxBytes, int& expectedLength )
+{
+	idFile* loose = NULL;
+	expectedLength = fileSystem == &fileSystemLocal
+		? fileSystemLocal.ProbeFileLength( relativePath, &loose )
+		: fileSystem->GetFileLength( relativePath );
+	if( expectedLength < 0 || uint64( expectedLength ) > maxBytes )
+	{
+		delete loose;
+		return NULL;
+	}
+	return loose ? loose : fileSystem->OpenFileRead( relativePath );
 }
 
 /*

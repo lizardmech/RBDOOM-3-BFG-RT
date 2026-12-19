@@ -268,4 +268,8 @@ extern idFileSystem* 		fileSystem;
 // Exact static model manager loads keep native staged resource bytes private.
 idFile* OpenFileReadOwnedModelMemory( const char* relativePath );
 
+// Check archive size before a read can trigger decompression. The caller must
+// also check the resolved length because a loose override can differ in size.
+idFile* OpenFileReadWithSizePreflight( const char* relativePath, uint64 maxBytes, int& expectedLength );
+
 #endif /* !__FILESYSTEM_H__ */

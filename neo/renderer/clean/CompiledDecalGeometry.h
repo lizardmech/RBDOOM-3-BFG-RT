@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 namespace renderer_clean::decal_geometry {
@@ -89,6 +90,126 @@ struct EyePayload {
         rows+extra>gpu::CompiledProjectedDecalRows) return false;
     rows+=extra;
     return true;
+  }
+};
+
+// Wounds arrive in dense slot order, newest mark first. Keep only small
+// references sorted by hit key. A mark shares one evaluated stage across
+// its triangles. The GPU still receives the original per-hit row layout.
+struct PosedDirectory {
+  using Key=std::pair<uint32_t,uint32_t>;
+  struct Entry {
+    Key key;
+    EyePayload eye;
+    uint32_t wound=gpu::Absent;
+  };
+  struct Piece {
+    gpu::Uint4 u,v,uv;
+    uint32_t stage;
+  };
+  std::vector<Entry> entries;
+  std::vector<Key> pending;
+  std::vector<Piece> pieces;
+  std::vector<std::vector<gpu::Uint4>> stages;
+  size_t charts=0;
+  size_t batchRows=0;
+
+  static bool Less(const Entry &a,const Entry &b) { return a.key<b.key; }
+
+  void QueueTriangle(Key key,gpu::Uint4 u,gpu::Uint4 v,gpu::Uint4 uv) {
+    pending.push_back(key);
+    pieces.push_back({u,v,uv,uint32_t(stages.size())});
+  }
+
+  // ModelOverlay emits unique source indices in mesh order. Count new
+  // primitives by merging with the previous marks of just this owner.
+  // Failed admission rolls back the entire speculative piece range.
+  bool CommitWound(const std::vector<gpu::Uint4> &stage,size_t &rows,size_t otherCharts) {
+    if (pending.empty()) return false;
+    const size_t base=pieces.size()-pending.size();
+    const auto start=std::lower_bound(entries.begin(),entries.end(),pending.front(),
+        [](const Entry &e,const Key &k) { return e.key<k; });
+    auto at=start;
+    size_t fresh=0;
+    for (const auto &key : pending) {
+      while (at!=entries.end() && at->key<key) ++at;
+      fresh+=at==entries.end() || at->key!=key;
+    }
+    const size_t batches=pending.size()*(5+stage.size());
+    if (stage.empty() || otherCharts+charts+fresh>gpu::CompiledProjectedDecalCharts ||
+        rows+fresh+batches>gpu::CompiledProjectedDecalRows) {
+      pieces.resize(base);
+      pending.clear();
+      return false;
+    }
+    const auto first=start-entries.begin();
+    const auto mid=entries.size();
+    stages.push_back(stage);
+    for (size_t i=0;i<pending.size();++i)
+      entries.push_back({pending[i],{},uint32_t(base+i)});
+    // Stable merge preserves native ring order on overlapping wounds.
+    if (size_t(first)!=mid)
+      std::inplace_merge(entries.begin()+first,entries.begin()+mid,entries.end(),Less);
+    pending.clear();
+    charts+=fresh;
+    rows+=fresh+batches;
+    batchRows+=batches;
+    return true;
+  }
+
+  bool Append(const std::vector<Key> &keys,EyePayload payload,size_t &rows,size_t otherCharts) {
+    if (keys.empty()) return false;
+    const auto owner=keys.front().first;
+    const auto start=std::lower_bound(entries.begin(),entries.end(),owner,
+        [](const Entry &e,uint32_t id) { return e.key.first<id; });
+    const auto stop=std::upper_bound(start,entries.end(),owner,
+        [](uint32_t id,const Entry &e) { return id<e.key.first; });
+    size_t fresh=0;
+    for (const auto &key : keys) {
+      const auto pos=std::lower_bound(start,stop,key,
+          [](const Entry &e,const Key &k) { return e.key<k; });
+      fresh+=pos==stop || pos->key!=key;
+    }
+    if (!payload.Reserve(rows,otherCharts+charts,keys.size(),fresh)) return false;
+    charts+=fresh;
+    batchRows+=keys.size();
+    const size_t first=size_t(start-entries.begin());
+    const size_t mid=size_t(stop-entries.begin());
+    entries.insert(stop,keys.size(),Entry{});
+    for (size_t i=0;i<keys.size();++i) entries[mid+i]={keys[i],payload};
+    // Eyes follow wounds even when both address the same primitive.
+    const auto end=entries.begin()+mid+keys.size();
+    if (!std::is_sorted(entries.begin()+mid,end,Less))
+      std::sort(entries.begin()+mid,end,Less);
+    if (first!=mid)
+      std::inplace_merge(entries.begin()+first,entries.begin()+mid,end,Less);
+    return true;
+  }
+
+  void PublishBefore(uint32_t owner,size_t &cursor,std::vector<gpu::Uint4> &rows,
+                     unsigned &index,uint32_t irisBase) const {
+    while (cursor<entries.size() && entries[cursor].key.first<owner) {
+      const auto key=entries[cursor].key;
+      const auto first=uint32_t(rows.size());
+      const auto begin=cursor;
+      do { ++cursor; } while (cursor<entries.size() && entries[cursor].key==key);
+      rows[0].w|=gpu::ProjectedOwnerBit(key.first);
+      rows[++index]={key.first,key.second,first,uint32_t(cursor-begin)};
+      rows.resize(rows.size()+cursor-begin);
+      for (size_t i=begin;i<cursor;++i) {
+        const auto &e=entries[i];
+        if (e.eye.faces) {
+          rows[first+i-begin]=e.eye.Batch(irisBase);
+          continue;
+        }
+        const auto &piece=pieces[e.wound];
+        const auto &stage=stages[piece.stage];
+        const uint32_t offset=uint32_t(rows.size());
+        rows[first+i-begin]={offset,1u,offset+uint32_t(stage.size()),1u};
+        rows.insert(rows.end(),stage.begin(),stage.end());
+        rows.insert(rows.end(),{piece.u,piece.v,piece.uv,{~0u,~0u,~0u,0u}});
+      }
+    }
   }
 };
 

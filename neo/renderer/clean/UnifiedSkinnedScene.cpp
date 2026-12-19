@@ -683,6 +683,7 @@ void SparseSkinnedEntityTable::Reset() {
   maxOutputVertices_ = 0;
   retirementDelay_ = 4;
   frameCounter_ = 0;
+  lastJointCount_ = 0;
   revision_ = 0;
   nextGeneration_ = 1;
   activeCount_ = 0;
@@ -934,6 +935,13 @@ std::shared_ptr<const UnifiedSkinnedFrameUpdate> SparseSkinnedEntityTable::Build
   update->deactivatedSlots.swap(pendingDeactivations_);
 
   const auto &limits = cache.Limits();
+  // Each frame owns both pose streams. Use only the previous count as
+  // a sizing hint to avoid repeatedly moving both joint arrays as actors
+  // append. Never carry over transforms or change admission on growth.
+  const size_t expected = std::min<size_t>(limits.maxJoints, lastJointCount_);
+  update->currentJoints.reserve(expected);
+  update->previousJoints.reserve(expected);
+
   uint32_t totalTriangles = 0;
   uint32_t totalDispatches = 0;
 
@@ -1227,6 +1235,7 @@ std::shared_ptr<const UnifiedSkinnedFrameUpdate> SparseSkinnedEntityTable::Build
   update->outputVertexHighwater = outputHighwater_;
   update->activeTriangleCount = totalTriangles;
   update->activeDispatchCount = totalDispatches;
+  lastJointCount_ = uint32_t(update->currentJoints.size());
   return update;
 }
 

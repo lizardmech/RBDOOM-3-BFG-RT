@@ -21,7 +21,7 @@ float4 RcpSpectrumTexel(uint index, float2 uv, uint address)
     return address == 2u ? lerp(float4(0,0,0,1),filtered,inBounds.x*inBounds.y) : filtered;
 }
 
-float3 RcpFreshSpectrumSpill(uint2 pixel, Upt04PrimarySurfaceRecord primary)
+float3 RcpFreshSpectrumSpill(uint2 pixel, Upt04PrimarySurfaceRecord primary, RcpSurface receiver)
 {
     const uint base = asuint(gRcpNative.currentUp.w);
     if (base==0u || !RcpNativeEmissionEnabled() || RcpReflectionDomain() ||
@@ -29,7 +29,6 @@ float3 RcpFreshSpectrumSpill(uint2 pixel, Upt04PrimarySurfaceRecord primary)
     const uint4 header = gUptDecalRows[base];
     if (header.x==0u) return 0.0;
     const uint index = pixel.y*RcpDimensions().x+pixel.x;
-    const RcpSurface receiver = RcpSurfaceFromPrimary(primary,index);
     if (!receiver.valid) return 0.0;
     const uint seed = RcpHash(index^RcpHash(gRcpSettings.frame)^0xe91b7f45u);
     const uint drawBase = base+header.y;

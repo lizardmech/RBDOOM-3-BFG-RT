@@ -482,10 +482,14 @@ public:
     const Rect weaponRect = FreeScreenBounds(screenRows, view, true);
     const bool visibleWeapon = weaponNear>0.f && weaponRect.minX<weaponRect.maxX && weaponRect.minY<weaponRect.maxY;
     auto *device = context.device.Get();
+    TransientCardGpu::Batch cardBatch;
     const auto recordCards = [&](ITexture *paneDepth, uint32_t phase) {
-      const uint64_t opticsBytes = Bytes() - cards_.Bytes();
-      cards_.Record(device,cmd,dir,path,pathSets,hdr,receiver,paneDepth,view,cards,lights,
-          phase,emissiveViewScale,budget-std::min(budget,opticsBytes));
+      if (phase!=2) {
+        const uint64_t opticsBytes = Bytes() - cards_.Bytes();
+        cards_.PrepareBatch(cardBatch,device,cmd,dir,path,pathSets,hdr,receiver,paneDepth,view,cards,lights,
+            emissiveViewScale,budget-std::min(budget,opticsBytes));
+      }
+      cards_.Record(cardBatch,cmd,pathSets,hdr,cards,phase,passes[1].scissor);
     };
     if (passes[0].draws.empty() && passes[1].draws.empty() && !visibleScreens && !visibleWeapon) {
       recordCards(nullptr,0);

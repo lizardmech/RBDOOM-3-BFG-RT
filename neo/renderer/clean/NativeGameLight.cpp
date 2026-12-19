@@ -4,6 +4,7 @@
 #include "../../d3xp/Game_local.h"
 #include "../RenderCommon.h"
 #include "UnifiedShadingCache.h"
+#include <chrono>
 #include "ConnectedStaticRenderer.h"
 #include "../Model_local.h"
 #include "NativeAssetServices.h"
@@ -21,6 +22,7 @@
 #include "NativeSurfaceView.h"
 #include "UnifiedSkinnedScene.h"
 #include <cstring>
+#include <memory_resource>
 #include <new>
 #include <optional>
 
@@ -432,6 +434,8 @@ const idMaterial *EffectMaterial(const idParticleStage &stage, const renderEntit
 }
 
 struct ArtworkEffectCache {
+  static constexpr size_t ScratchBytes = 768 * 1024;
+  std::unique_ptr<std::byte[]> scratch;
   uint64_t world = 0, ownerRevision = 0, declarationRevision = 0;
   std::vector<int> owners;
   const connected::CompiledWorldPublication *areaCardSource = nullptr;
@@ -511,14 +515,24 @@ struct CardLightCollection {
     unsigned count = 0;
     uint32_t address = UINT32_MAX;
   };
-  struct OwnerCards { std::vector<Candidate> cards; size_t next = 0; };
+  struct OwnerCards {
+    explicit OwnerCards(std::pmr::memory_resource *memory) : cards(memory) {}
+    std::pmr::vector<Candidate> cards;
+    size_t next = 0;
+  };
   const idRenderWorldLocal &world;
   UnifiedShadingCache &shading;
   UnifiedShadingAppend &append;
+  std::pmr::memory_resource *memory;
   uint64_t owner = 0;
-  std::map<int,std::map<uint64_t,OwnerCards>> candidates;
-  std::vector<StageGroup> stageGroups;
-  std::map<const idImage *,uint32_t> images;
+  // Keep BSP and owner sort order. Consecutive births often share both,
+  // but moving particles can cross an area boundary within one stage.
+  using Key = std::pair<int,uint64_t>;
+  std::pmr::map<Key,OwnerCards> candidates{memory};
+  Key lastKey{};
+  OwnerCards *lastBatch = nullptr;
+  std::pmr::vector<StageGroup> stageGroups{memory};
+  std::pmr::map<const idImage *,uint32_t> images{memory};
   bool bindingsDeferred = false;
 
   uint32_t Image(const idImage &image, textureRepeat_t repeat) {
@@ -621,43 +635,63 @@ struct CardLightCollection {
     rows[7] = {stageGroup,uint32_t(shape)|(uint32_t(cull)<<2)|(indices<<4),CardLightWord(gain),count};
     rows[8] = CardLightWords(pivot.x,pivot.y,pivot.z,0.f);
     const float weight = area*std::max(.015625f,peak)*gain;
-    if (std::isfinite(weight))
-      candidates[world.PointInArea(center)][owner].cards.push_back({rows,weight});
+    if (!std::isfinite(weight)) return;
+    const Key key{world.PointInArea(center),owner};
+    if (!lastBatch || key!=lastKey) {
+      lastBatch = &candidates.try_emplace(key,memory).first->second;
+      lastKey = key;
+    }
+    lastBatch->cards.push_back({rows,weight});
   }
 
   void Finish(CompiledLightFrame &frame) {
-    std::vector<Rows> accepted;
-    std::vector<gpu::Uint4> stages;
+    if (candidates.empty()) return;
     float total = 0.f;
     // Round-robin occupied BSP areas, then owners within each area. An
     // inactive owner never enters the queue. Keep native row order per owner.
     struct AreaQueue {
-      std::vector<OwnerCards*> owners;
+      explicit AreaQueue(std::pmr::memory_resource *storage) : owners(storage) {}
+      std::pmr::vector<OwnerCards*> owners;
       size_t first = 0;
     };
-    std::vector<AreaQueue> areas;
+    std::pmr::vector<AreaQueue> areas{memory};
     size_t remaining = 0;
-    for (auto &[area, owners] : candidates) {
-      auto &queue = areas.emplace_back();
-      for (auto &[key, batch] : owners) {
-        remaining += batch.cards.size();
-        queue.owners.push_back(&batch);
+    int currentArea = 0;
+    for (auto &[key,batch] : candidates) {
+      if (areas.empty() || currentArea!=key.first) {
+        areas.emplace_back(memory);
+        currentArea=key.first;
       }
+      remaining += batch.cards.size();
+      areas.back().owners.push_back(&batch);
     }
-    for (bool progressed=true; progressed && accepted.size()<gpu::EffectCardCapacity;) {
+
+    // Write accepted records straight into the final upload. Defer only the
+    // stage indices so the shared stage suffix stays in first-use order.
+    auto &out = frame.effectCardRows;
+    uint32_t accepted = 0, stageCount = 0;
+    size_t possibleStages = 0;
+    for (const auto &group : stageGroups) possibleStages += group.count;
+    out.reserve(1+std::min<size_t>(remaining,gpu::EffectCardCapacity)*gpu::EffectCardRows+
+        std::min<size_t>(possibleStages,gpu::EffectCardStageCapacity)*gpu::EffectCardStageRows);
+    out.emplace_back();
+    std::pmr::vector<uint32_t> stageOrder{memory};
+    stageOrder.reserve(stageGroups.size());
+    for (bool progressed=true; progressed && accepted<gpu::EffectCardCapacity;) {
       progressed = false;
       for (auto &area : areas) {
-        if (area.first==area.owners.size() || accepted.size()==gpu::EffectCardCapacity) continue;
+        if (area.first==area.owners.size() || accepted==gpu::EffectCardCapacity) continue;
         auto *batch = area.owners[area.first++];
         auto &candidate = batch->cards[batch->next++];
         if (batch->next<batch->cards.size()) area.owners.push_back(batch);
         progressed = true;
-        auto &group = stageGroups[candidate.rows[7].x];
+        const auto groupIndex = candidate.rows[7].x;
+        auto &group = stageGroups[groupIndex];
         if (group.address==UINT32_MAX) {
-          if (stages.size()/gpu::EffectCardStageRows+group.count>gpu::EffectCardStageCapacity) continue;
-          group.address = uint32_t(stages.size());
-          for (unsigned i=0;i<group.count;++i)
-            stages.insert(stages.end(),group.rows[i].begin(),group.rows[i].end());
+          if (stageCount+group.count>gpu::EffectCardStageCapacity) continue;
+          group.address = stageCount*gpu::EffectCardStageRows;
+          stageCount += group.count;
+          stageOrder.push_back(groupIndex);
         }
         // Keep the actual density from adjacent CDF values. If float
         // precision would give this card zero support, raise its proposal
@@ -665,19 +699,21 @@ struct CardLightCollection {
         const float next = std::max(total+candidate.weight,std::nextafter(total,INFINITY));
         if (!std::isfinite(next)) continue;
         total = next;
-        auto &record = accepted.emplace_back(candidate.rows);
+        auto &record = candidate.rows;
         record[7].x = group.address;
         record[8].w = CardLightWord(total);
+        out.insert(out.end(),record.begin(),record.end());
+        ++accepted;
       }
     }
-    frame.effectCardsDropped = uint32_t(remaining-accepted.size());
-    if (accepted.empty()) return;
-    auto &out = frame.effectCardRows;
-    const auto stageBase = 1+uint32_t(accepted.size())*gpu::EffectCardRows;
-    out.reserve(stageBase+stages.size());
-    out.push_back({uint32_t(accepted.size()),stageBase,CardLightWord(total),0});
-    for (const auto &record : accepted) out.insert(out.end(),record.begin(),record.end());
-    out.insert(out.end(),stages.begin(),stages.end());
+    frame.effectCardsDropped = uint32_t(remaining-accepted);
+    if (!accepted) { out.clear(); return; }
+    out.front() = {accepted,uint32_t(out.size()),CardLightWord(total),0};
+    for (const auto index : stageOrder) {
+      const auto &group = stageGroups[index];
+      for (unsigned i=0;i<group.count;++i)
+        out.insert(out.end(),group.rows[i].begin(),group.rows[i].end());
+    }
   }
 };
 
@@ -755,8 +791,11 @@ void AddParticleBirthCards(CardLightCollection &cards, const idParticleStage &pa
       (particle.animationFrames>1 ? 2u : 1u);
   if (!budget.Charge(quads*count*4u)) return;
 
-  renderView_t canonical{};
-  canonical.viewaxis.Identity();
+  static const renderView_t canonical = [] {
+    renderView_t view{};
+    view.viewaxis.Identity();
+    return view;
+  }();
   gen.renderView = &canonical;
   idDrawVert vertices[72];
   const int written = particle.CreateParticle(&gen,vertices,aimed);
@@ -1041,13 +1080,18 @@ void AppendPlacedEffectLights(const idRenderWorldLocal &world, const renderView_
     CompiledLightFrame &frame, const connected::CompiledWorldPublication *compiled,
     const SparseRigidEntityTable *rigid, const RigidModelCache *rigidCache,
     const UnifiedSkinnedFrameUpdate *skin, UnifiedShadingCache &shading, UnifiedShadingAppend &append) {
-  CardLightCollection cards{world,shading,append};
   static ArtworkEffectCache cache;
   if (cache.world!=frame.stamp.world || cache.declarationRevision!=declarationRevision) {
     cache = {};
     cache.world = frame.stamp.world;
     cache.declarationRevision = declarationRevision;
   }
+  // Only the scratch bytes survive capture. Rebuild the queues and all live
+  // particle state each time. Overflow uses the upstream allocator, never a
+  // smaller light budget. The submitted frame owns its output independently.
+  if (!cache.scratch) cache.scratch.reset(new std::byte[ArtworkEffectCache::ScratchBytes]);
+  std::pmr::monotonic_buffer_resource scratch(cache.scratch.get(), ArtworkEffectCache::ScratchBytes);
+  CardLightCollection cards{world,shading,append,&scratch};
   const auto &rules = PlacedEffectLightsForWorld(frame.stamp.world);
   const float emissive = connected::CurrentPtLightScales().emissive;
   const auto ownerRule = [&](const idEntity &entity) -> const PlacedEffectLight * {
@@ -1367,7 +1411,7 @@ AdmissionError CaptureCompiledLights(idRenderWorldLocal &world, const renderView
     std::shared_ptr<const CompiledLightFrame> &out, const idWeapon *viewWeapon,
     UnifiedShadingCache *shading, UnifiedShadingAppend *append, TransientCardFrame *cards,
     const connected::CompiledWorldPublication *compiled, const SparseRigidEntityTable *rigid,
-    const RigidModelCache *rigidCache, const UnifiedSkinnedFrameUpdate *skin) {
+    const RigidModelCache *rigidCache, const UnifiedSkinnedFrameUpdate *skin, uint64_t *effectUs) {
   out.reset();
   auto fail = [&](AdmissionCode code, const char *reason, InstanceHandle light = {}) {
     return AdmissionError{code,portal.stamp,light,world.cleanCompiledLightOwners.size(),
@@ -1456,6 +1500,7 @@ AdmissionError CaptureCompiledLights(idRenderWorldLocal &world, const renderView
     std::shared_ptr<const NativePortalDomain> domain;
     if (auto error = CaptureNativePortalDomain(world,view,portal,domain,&adjacency)) return error;
     frame->rows.reserve(owners.size());
+    std::vector<float> evaluated;
     uint32_t dense = 0;
     for (const auto &owner : owners) {
       const auto &light = *world.lightDefs[owner.light.slot];
@@ -1468,7 +1513,7 @@ AdmissionError CaptureCompiledLights(idRenderWorldLocal &world, const renderView
           light.cleanWeaponGuiLightSpawn == gameLocal.spawnIds[equipped->entityNumber] &&
           light.cleanCompiledIncarnation == owner.light.generation;
       if (auto error = EvaluateNativeSphere(portal.stamp,world,light,owner.light,light.cleanCompiledRevision,
-                                           &owner,view,limits,domain.get(),row,currentGui ? &rgb : nullptr)) {
+                                           &owner,view,limits,domain.get(),row,evaluated,currentGui ? &rgb : nullptr)) {
         if (error.code == AdmissionCode::UnsupportedEntity ||
             error.code == AdmissionCode::UnsupportedMaterial ||
             error.code == AdmissionCode::SourceRevisionUnready) {
@@ -1495,8 +1540,14 @@ AdmissionError CaptureCompiledLights(idRenderWorldLocal &world, const renderView
       frame->eligible += SphereCurrentEligible(row);
       frame->rows.push_back(row);
     }
-    if (shading && append) AppendPlacedEffectLights(world,view,*domain,limits,declarations,*frame,
-        compiled,rigid,rigidCache,skin,*shading,*append);
+    if (shading && append) {
+      using Clock = std::chrono::steady_clock;
+      const auto begin = effectUs ? Clock::now() : Clock::time_point{};
+      AppendPlacedEffectLights(world,view,*domain,limits,declarations,*frame,
+          compiled,rigid,rigidCache,skin,*shading,*append);
+      if (effectUs) *effectUs = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+          Clock::now()-begin).count());
+    }
     if (world.cleanCompiledLightRevision != revision || NativeDeclEpoch121::Ready() != declarations)
       return fail(AdmissionCode::StaleCurrentRoot,"Compiled light inputs changed during joined capture");
     out = std::move(frame);

@@ -36,7 +36,7 @@ float3 RcpEffectCardEmission(uint stage, uint count, float2 uv, float4 vertex)
     return emission;
 }
 
-float3 RcpFreshEffectCardLight(uint2 pixel,Upt04PrimarySurfaceRecord primary)
+float3 RcpFreshEffectCardLight(uint2 pixel,Upt04PrimarySurfaceRecord primary, RcpSurface receiver)
 {
     const uint base = gRcpNative.effectCards.x;
     if (base==0u || !RcpNativeEmissionEnabled() || !RcpNativeDirectEnabled() ||
@@ -44,7 +44,6 @@ float3 RcpFreshEffectCardLight(uint2 pixel,Upt04PrimarySurfaceRecord primary)
         gRcpSettings.depth==0u || (primary.materialAndSurface.z&0x40000u)!=0u) return 0.0;
     const uint4 header = gUptDecalRows[base];
     const uint index = pixel.y*RcpDimensions().x+pixel.x;
-    const RcpSurface receiver = RcpSurfaceFromPrimary(primary,index);
     if (!receiver.valid || header.x==0u) return 0.0;
 
     const uint seed = RcpHash(index^RcpHash(gRcpSettings.frame)^0x8ebcd735u);

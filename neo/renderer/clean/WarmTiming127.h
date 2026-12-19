@@ -43,13 +43,19 @@ struct TimerToken {
   uint32_t row = 0; // Recorder index plus one. Never serialized.
 };
 
-constexpr unsigned CompiledGpuPassCount = 5;
+// The spatial dispatch includes presentation and is nested in reuse.
+constexpr unsigned CompiledGpuPassCount = 7;
+struct CaptureSlices {
+  uint64_t posed=0, projected=0, screens=0, cards=0, lights=0, effectLights=0;
+  uint32_t effectCount=0, cardDraws=0;
+};
 struct Backend {
   uint64_t frame = 0, serial = 0;
   Tick begin = 0, submitted = 0;
   Root root;
   uint64_t captureUs = 0, recordUs = 0, submitUs = 0;
   bool captureProfile = false;
+  CaptureSlices slices;
   std::array<Interval, static_cast<unsigned>(Phase::Count)> spans{};
   unsigned rebuilds = 0, acquireResults = 0, presentResults = 0;
   int firstAcquireResult = 0, acquireResult = 0, presentResult = 0;
@@ -58,7 +64,7 @@ struct Backend {
   Tick gpuReadQpc = 0;
   uint64_t gpuReadFrame = 0;
   double gpuUs = 0;
-  std::array<double, CompiledGpuPassCount> compiledGpuUs{{-1, -1, -1, -1, -1}};
+  std::array<double, CompiledGpuPassCount> compiledGpuUs{{-1, -1, -1, -1, -1, -1, -1}};
 };
 
 // Pure value recorder, with monotonic frame and query identities supplied by
@@ -251,7 +257,7 @@ bool BeginFront(Front &row, Root root, uint64_t frame) noexcept;
 void EndFront(const Front &row) noexcept;
 void BeginBackend() noexcept;
 void Commit(Root root, uint64_t serial, uint64_t captureUs, uint64_t recordUs,
-            uint64_t submitUs, bool captureProfile) noexcept;
+            uint64_t submitUs, bool captureProfile, CaptureSlices slices) noexcept;
 void FinishBackend() noexcept;
 void BeginPresent() noexcept;
 void FinishPresent();

@@ -1757,7 +1757,7 @@ static DisplayResult RecordGpuFrame(GpuFrameHandle owner,
       // primitive ID. A newly projected film can cover its old dry anchor.
       // Keep that private policy on seed replay while wet projections exist.
       if (fixedMap && owner.fixedMap->liquidPools && owner.unifiedRigid &&
-          owner.unifiedRigid->projectedDecals && owner.unifiedRigid->projectedDecals->front().w!=0u) {
+          owner.unifiedRigid->projectedDecals && (owner.unifiedRigid->projectedDecals->front().w & gpu::ProjectedWetFlag)!=0u) {
         native[22]=0;
         native[23]=0;
       }
@@ -2411,6 +2411,18 @@ static DisplayResult RecordGpuFrame(GpuFrameHandle owner,
     auto &bindings = lighting->bindings;
     auto dispatch = [&](const char *name, const uint32_t *data, uint64_t &elapsed) {
       const auto started=startDetail();
+      if (p.primaryMirrors && p.recordedFullReflections && std::string_view(name) == "path") {
+        // Both stages share the same descriptors and frame seed. The residual
+        // reads its pixel's scratch word before replacing the current reservoir.
+        p.primaryMirrors->Dispatch(cmd, *p.resources, 0, bank, data, &bindings.at(name)[bank]);
+        cmd->commitBarriers();
+        VkCommandBuffer cb = cmd->getNativeObject(nvrhi::ObjectTypes::VK_CommandBuffer);
+        VkMemoryBarrier mem{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        mem.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        mem.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR,
+            VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR, 0, 1, &mem, 0, nullptr, 0, nullptr);
+      }
       p.stages.at(name)->Dispatch(cmd, *p.resources, 0, bank, data,
                                   &bindings.at(name)[bank]);
       finishDetail(elapsed,started);
@@ -2450,7 +2462,7 @@ static DisplayResult RecordGpuFrame(GpuFrameHandle owner,
     const uint32_t best[] = {w, h, input.lightCount, 0};
     dispatch("best", best, profile.bestDispatch);
     dispatch("temporal", push.data(), profile.temporalDispatch);
-    dispatch("spatial", push.data(), profile.spatialDispatch);
+    measuredDispatch(MRB_COMPILED_SPATIAL,"spatial",push.data(),profile.spatialDispatch);
     if (reuseTimed) renderLog.EndCompiledPass(MRB_COMPILED_REUSE);
     finishPhase(profile.passes);
     pendingInfo.recordProfile=profile;
@@ -2483,6 +2495,7 @@ static DisplayResult RecordGpuFrame(GpuFrameHandle owner,
     }
     p.glass.Begin();
     if (owner.fixedMap) {
+      const bool opticsTimed = measureGpu && renderLog.BeginCompiledPass(MRB_COMPILED_OPTICS);
       p.glass.Record(p.context, cmd, shaders, *p.stages.at("path"), bindings.at("path")[bank],
           result.hdr, p.resources->pixels.common[bank], p.resources->pixels.identity[bank],
           currentView, p.recordedJitterX, p.recordedJitterY,
@@ -2496,6 +2509,7 @@ static DisplayResult RecordGpuFrame(GpuFrameHandle owner,
           lighting->packed.records, fixedPrefix, push.data(), emissiveViewScale,
           budget - std::min(budget, occupied + p.reconstructionTargets.Bytes() +
               p.spectrum.Bytes() - oldSpectrumBytes - p.glass.Bytes()));
+      if (opticsTimed) renderLog.EndCompiledPass(MRB_COMPILED_OPTICS);
       pendingInfo.knownGpuBytes += p.glass.Bytes();
     }
     result.receiver = p.resources->pixels.common[bank];

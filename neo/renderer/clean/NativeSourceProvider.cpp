@@ -148,14 +148,14 @@ AdmissionError ReadPackagedImage(const idImage &image, uint64_t maxPixels,
         reason,
         "Provide the explicit packaged image capacity; no fallback or retry"};
   };
-  const int expectedLength = fileSystem->GetFileLength(path);
+  int expectedLength;
+  idFileLocal file = OpenFileReadWithSizePreflight(path,maxBytes,expectedLength);
   if (expectedLength < 0)
     return Unready("Required native packaged image is unavailable; no "
                    "source/default fallback");
   if (uint64_t(expectedLength) > maxBytes)
     return budgetError("Native image file byte capacity exceeded",
                        expectedLength, maxBytes);
-  idFileLocal file = fileSystem->OpenFileRead(path);
   if (!file)
     return Unready("Required native packaged image is unavailable; no "
                    "source/default fallback");

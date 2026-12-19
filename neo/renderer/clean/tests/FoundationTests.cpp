@@ -1682,6 +1682,11 @@ static void CompiledDecalRowAddresses() {
     constexpr size_t lightStride = 22;
     constexpr uint32_t brightnessOne = 0x3f800000u;
     constexpr uint32_t projectedSentinel = 0xabcd1234u;
+    CHECK(g::ProjectedOwnerBit(0) == 2u);
+    CHECK(g::ProjectedOwnerBit(30) == 0x80000000u);
+    CHECK(g::ProjectedOwnerBit(30) == g::ProjectedOwnerBit(61));
+    for (uint32_t owner=0; owner<31; ++owner)
+        CHECK((g::ProjectedOwnerBit(owner) & g::ProjectedWetFlag) == 0u);
 
     for (const size_t sealedRows : {0u, 9u}) {
         std::vector<g::Uint4> prefix(sealedRows);
@@ -1877,9 +1882,66 @@ static void DetailedEyePublication() {
     CHECK(!eye.Reserve(rows,charts,111,1));
     CHECK(!eye.Reserve(rows,g::CompiledProjectedDecalCharts,1,1));
     CHECK(!eye.Reserve(rows,charts,0,0));
+
+    PosedDirectory directory;
+    size_t used=1;
+    CHECK(directory.Append({{4,7},{4,3}},{0,1},used,1));
+    CHECK(directory.Append({{4,3},{4,5}},{5,1},used,1));
+    CHECK(directory.Append({{8,3}},{10,1},used,1));
+    CHECK(used==1+15+5+4 && directory.charts==4);
+    CHECK(!directory.Append({{8,6}},{15,1},used,g::CompiledProjectedDecalCharts-4));
+    CHECK(used==25 && directory.entries.size()==5);
+    size_t cursor=0;
+    unsigned index=0;
+    std::vector<g::Uint4> packed(6+15);
+    directory.PublishBefore(6,cursor,packed,index,6);
+    CHECK(index==3 && packed[1].y==3 && packed[1].w==2 && packed[2].y==5 && packed[3].y==7);
+    CHECK(packed[21].x==6 && packed[22].x==11 && packed[23].x==11 && packed[24].x==6);
+    ++index; // mixed wound instance 6
+    directory.PublishBefore(g::Absent,cursor,packed,index,6);
+    CHECK(index==5 && packed[5].x==8 && packed[5].y==3 && packed[25].x==16);
     CHECK(!eye.Reserve(rows,charts,MaxPosedEyeCandidates+1,0));
     CHECK(eye.Reserve(rows,g::CompiledProjectedDecalCharts,111,0));
     CHECK(rows==g::CompiledProjectedDecalRows);
+
+    // Two overlapping native wounds, an iris sharing a wounded primitive,
+    // and another head inserted before both. The stage can have UV parameters.
+    PosedDirectory wounds;
+    size_t cost=1;
+    auto queue=[&](uint32_t owner,uint32_t tri,uint32_t tag) {
+        wounds.QueueTriangle({owner,tri},{tag,0,0,0},{},{0,0,0,56});
+    };
+    queue(4,3,30);
+    queue(4,8,80);
+    CHECK(wounds.CommitWound({{1,0,0,0}},cost,0));
+    CHECK(cost==15 && wounds.charts==2);
+    queue(4,3,31);
+    queue(4,5,51);
+    CHECK(wounds.CommitWound({{2,0,0,0},{},{3,0,0,0}},cost,0));
+    CHECK(cost==32 && wounds.charts==3);
+    queue(6,1,61);
+    queue(6,2,62);
+    CHECK(!wounds.CommitWound({{}},cost,g::CompiledProjectedDecalCharts-4));
+    CHECK(cost==32 && wounds.charts==3);
+    queue(6,7,67);
+    CHECK(wounds.CommitWound({{}},cost,0));
+    CHECK(wounds.Append({{2,1}},{0,1},cost,0));
+    CHECK(wounds.Append({{4,3},{4,4}},{5,1},cost,0));
+    CHECK(cost==54 && wounds.charts==6);
+    packed.assign(7+10,{});
+    cursor=index=0;
+    wounds.PublishBefore(g::Absent,cursor,packed,index,7);
+    CHECK(packed.size()==cost && index==6 && packed[1].x==2 && packed[6].x==6);
+    CHECK(packed[2].y==3 && packed[2].w==3 && packed[3].y==4);
+    const unsigned offset=packed[2].z;
+    CHECK(packed[packed[offset].x].x==1 && packed[packed[offset].z].x==30);
+    CHECK(packed[packed[offset+1].x].x==2 && packed[packed[offset+1].z].x==31);
+    CHECK(packed[offset+1].z==packed[offset+1].x+3 && packed[offset+2].x==12);
+    CHECK(packed[packed[packed[6].z].z].x==67);
+    cost=g::CompiledProjectedDecalRows-6;
+    queue(7,9,79);
+    CHECK(!wounds.CommitWound({{}},cost,0));
+    CHECK(wounds.charts==6 && cost==g::CompiledProjectedDecalRows-6);
 
     // Right sarge aperture and the independently triangulated head behind
     // it. A hit on the last candidate must participate in ambiguity checks.

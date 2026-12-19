@@ -203,6 +203,7 @@ struct Frame {
   std::shared_ptr<const CompiledLightFrame> compiledLights;
   bool nativeCinematic=false;
   uint64_t compiledCaptureUs=0;
+  warm_timing::CaptureSlices slices;
   int muzzleSlot=-1, muzzleAge=-1, muzzleClip=-1;
   uint64_t moverRevision=0;
   RootStamp stamp{};
@@ -265,6 +266,7 @@ nvrhi::StagingTextureHandle compiledClosedDoorPosition;
 uint64_t compiledFirstCamera = 0;
 uint32_t compiledAccepted = 0;
 uint64_t compiledTimedCaptureUs=0;
+warm_timing::CaptureSlices compiledSlices;
 
 struct CompiledTimingTotals {
   struct LayerTiming {
@@ -3059,19 +3061,29 @@ bool MarkView(idRenderWorldLocal &world, const renderView_s *view) {
           rigidUpdate->areaUvs = areaUvs;
         }
         packet.unifiedRigid = std::move(rigidUpdate);
-        if (packet.unifiedRigid && !packet.unifiedRigid->modelAppends.empty()) {
+        // A first-use report can synchronously flush the console log. Keep
+        // model publication unconditional and match skinned coverage reporting.
+        if (packet.unifiedRigid && compiledAccepted > 0 && !packet.unifiedRigid->modelAppends.empty() &&
+            r_cleanNativeCoverage.GetBool()) {
           const auto &st = unifiedRigid->cache.Stats();
           for (const auto &app : packet.unifiedRigid->modelAppends) {
-            if (compiledAccepted > 0) {
-              common->Printf("Unified rigid lazy append: root=%llu model=%u '%s' verts=%u indices=%u tris=%u active_slots=%u total_models=%llu total_mats=%u total_imgs=%u\n",
-                  (unsigned long long)id, app.modelId, app.debugName.c_str(),
-                  app.vertexCount, app.indexCount, app.primitiveCount,
-                  packet.unifiedRigid->activeSlots, (unsigned long long)st.modelsDrawable,
-                  unifiedShading->TotalMaterials(), unifiedShading->TotalImages());
-            }
+            common->Printf("Unified rigid lazy append: root=%llu model=%u '%s' verts=%u indices=%u tris=%u active_slots=%u total_models=%llu total_mats=%u total_imgs=%u\n",
+                (unsigned long long)id, app.modelId, app.debugName.c_str(),
+                app.vertexCount, app.indexCount, app.primitiveCount,
+                packet.unifiedRigid->activeSlots, (unsigned long long)st.modelsDrawable,
+                unifiedShading->TotalMaterials(), unifiedShading->TotalImages());
           }
         }
       }
+      // Only sample the accepted frame's producer costs during an explicit breakdown.
+      const bool split=timed && warm_timing::CompiledGpuPassConfigured();
+      auto boundary=split ? std::chrono::steady_clock::now() : start;
+      const auto finishSlice=[&](uint64_t &duration) {
+        if (!split) return;
+        const auto now=std::chrono::steady_clock::now();
+        duration=uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(now-boundary).count());
+        boundary=now;
+      };
       if (unifiedSkinned && unifiedShading && shadingAppend) {
         // Match the optical pass's sparse owner selection. With no world
         // optics there is no reason to pose the first-person world body.
@@ -3082,7 +3094,9 @@ bool MarkView(idRenderWorldLocal &world, const renderView_s *view) {
         packet.unifiedSkinned = unifiedSkinned->table.BuildFrameUpdate(
             world, *view, unifiedSkinned->cache, *unifiedShading, *shadingAppend,
             hasOptics && view->viewID > 0 && cvarSystem->GetCVarBool("r_PTglass"));
-        if (packet.unifiedSkinned && compiledAccepted > 0 && !packet.unifiedSkinned->bindAppends.empty()) {
+        // Each model report can synchronously flush the console log on first use.
+        if (packet.unifiedSkinned && compiledAccepted > 0 && !packet.unifiedSkinned->bindAppends.empty() &&
+            r_cleanNativeCoverage.GetBool()) {
           const auto &st = unifiedSkinned->cache.Stats();
           for (const auto &ba : packet.unifiedSkinned->bindAppends) {
             common->Printf("Unified skinned lazy bind: root=%llu model=%u '%s' verts=%u active_slots=%u total_binds=%llu total_variants=%llu total_mats=%u total_imgs=%u\n",
@@ -3093,6 +3107,7 @@ bool MarkView(idRenderWorldLocal &world, const renderView_s *view) {
           }
         }
       }
+      finishSlice(packet.slices.posed);
       std::shared_ptr<TransientCardFrame> cards;
       if (packet.unifiedRigid && compiledWorld) {
         auto update = std::const_pointer_cast<UnifiedRigidFrameUpdate>(packet.unifiedRigid);
@@ -3112,11 +3127,14 @@ bool MarkView(idRenderWorldLocal &world, const renderView_s *view) {
             std::memcmp(current->data(),projectedDecalRows->data(),current->size()*sizeof(gpu::Uint4))!=0)
           projectedDecalRows=std::move(current);
         update->projectedDecals=projectedDecalRows;
+        finishSlice(packet.slices.projected);
         PrepareWorldScreens(world, *view, packet.camera, *compiledWorld, *update, packet.unifiedSkinned.get());
+        finishSlice(packet.slices.screens);
         if (shadingAppend && r_PTtransientcards.GetBool()) {
           cards = PrepareTransientCards(world,*compiledWorld,*view,packet.camera,packet.unifiedSkinned.get(),
               *unifiedShading,*shadingAppend);
           update->cards = cards;
+          finishSlice(packet.slices.cards);
         }
       }
       packet.stamp=compiledWorld->map->snapshot.stamp;
@@ -3175,13 +3193,20 @@ bool MarkView(idRenderWorldLocal &world, const renderView_s *view) {
         portal.stamp = packet.stamp;
         portal.viewArea = world.PointInArea(lightView.vieworg);
         for (unsigned i=0; i<3; ++i) portal.initialViewOrigin[i] = lightView.vieworg[i];
+        if (split) boundary=std::chrono::steady_clock::now();
         packet.error = CaptureCompiledLights(world,lightView,config.assets.admission,
             portal,compiledWorld->lightPortalAdjacency,packet.compiledLights,
             r_cleanCompiledMuzzleLight.GetBool() && muzzleWeapon && muzzleWeapon->CleanMuzzleLightHandle(false) >= 0
                 ? muzzleWeapon : nullptr,
             unifiedShading.get(), shadingAppend.get(), cards.get(), compiledWorld.get(),
             unifiedRigid ? &unifiedRigid->table : nullptr, unifiedRigid ? &unifiedRigid->cache : nullptr,
-            packet.unifiedSkinned.get());
+            packet.unifiedSkinned.get(), split ? &packet.slices.effectLights : nullptr);
+        finishSlice(packet.slices.lights);
+        if (split) {
+          packet.slices.cardDraws=cards ? uint32_t(cards->draws.size()) : 0;
+          if (packet.compiledLights && !packet.compiledLights->effectCardRows.empty())
+            packet.slices.effectCount=packet.compiledLights->effectCardRows.front().x;
+        }
         if (packet.compiledLights && packet.unifiedRigid && unifiedRigid && shadingAppend) {
           auto update = std::const_pointer_cast<UnifiedRigidFrameUpdate>(packet.unifiedRigid);
           update->spectrum = PrepareSpectrumWriting(world, *view, *compiledWorld, *unifiedRigid,
@@ -3218,6 +3243,7 @@ void WorldUnloading(idRenderWorldLocal *world) {
   residentWorldScreens={};
   worldScreenLights.Clear();
   publishedWorldScreenLights.reset();
+  ReleaseScreenScratch();
   if(config.corePreview && startupPublished && cvarSystem->GetCVarBool("r_cleanWriterPoseReceipt127") &&
       poseAcceptanceStart!=std::chrono::steady_clock::time_point{}) {
     const auto frame=LastGpuFrame();
@@ -3315,6 +3341,8 @@ void WorldUnloading(idRenderWorldLocal *world) {
   areaGlass.reset();
   areaUvInputs.clear();
   decalOwnerSlots.clear();
+  projectedMarks={};
+  projectedGroups={};
   animatedDecalOwners.clear();
   animatedDecalDirty.clear();
   decalOwnerPending.clear();
@@ -3617,6 +3645,7 @@ DisplayResult Record(uint64_t frame, uint64_t generation, nvrhi::IDevice *device
         }
         compiledRecordedCamera=camera;
         compiledTimedCaptureUs=packet.compiledCaptureUs;
+        compiledSlices=packet.slices;
         compiledMovingTiming.muzzleSlot=packet.muzzleSlot;
         compiledMovingTiming.muzzleAge=packet.muzzleAge;
         compiledMovingTiming.muzzleClip=packet.muzzleClip;
@@ -3915,7 +3944,8 @@ void Submitted(uint64_t serial, uint64_t submitMicroseconds) {
       warm_timing::Commit(TimingRoot(frame.stamp), serial,
                          CompiledWarmTiming()?compiledTimedCaptureUs:frame.timings.captureUs,
                          frame.timings.recordUs, frame.timings.submitUs,
-                         frame.timings.captureProfile.enabled);
+                         frame.timings.captureProfile.enabled,
+                         CompiledWarmTiming()?compiledSlices:warm_timing::CaptureSlices{});
     }
     SampleCpuProfile(frame);
   }
@@ -4222,6 +4252,7 @@ void DiagnosticPresented() {
   cmdSystem->BufferCommandText(CMD_EXEC_APPEND, "quit\n");
 }
 void Shutdown() {
+  ReleaseScreenScratch();
   CloseMaterialEditor();
   CancelComposedCapture();
   CleanupCaptureOverlap96();
@@ -4254,6 +4285,8 @@ void Shutdown() {
   areaGlass.reset();
   areaUvInputs.clear();
   decalOwnerSlots.clear();
+  projectedMarks={};
+  projectedGroups={};
   animatedDecalOwners.clear();
   animatedDecalDirty.clear();
   decalOwnerPending.clear();

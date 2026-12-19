@@ -9,9 +9,10 @@ import upt04_receiver_decals;
 
 // Mirrors split the singular specular term from the continuous diffuse path.
 // Use the authored roughness, before the GGX numerical floor is applied.
+public static const float kRcpMirrorMaxRoughness = 0.001f;
 public bool RcpMirrorEligible(float roughness, uint materialFlags, float3 f0)
 {
-    return RcpFullReflections() && roughness >= 0.0f && roughness <= 0.001f &&
+    return RcpFullReflections() && roughness >= 0.0f && roughness <= kRcpMirrorMaxRoughness &&
         (materialFlags & kUpt04MaterialAlphaTest) == 0u && any(f0 > 0.0f);
 }
 

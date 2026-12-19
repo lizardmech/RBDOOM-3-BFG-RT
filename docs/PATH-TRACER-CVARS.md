@@ -110,7 +110,7 @@ These project diagnostics are Boolean startup controls. Each defaults to `0` and
 | CVar | Purpose |
 |---|---|
 | `r_cleanWarmTiming127` | `--warm-timing` sets `1`. Records a bounded Windows warm timing sample to `clean-warm-timing127.jsonl` in the isolated save directory. |
-| `r_cleanCompiledGpuBreakdown` | Adds per-pass compiled GPU durations to the warm timing receipt when warm timing is active. |
+| `r_cleanCompiledGpuBreakdown` | Adds GPU pass durations and CPU capture slices during warm timing. `spatial_present_us` is included in reuse. `optics_us` covers the separate glass, screen and card compositor. CPU slices cover posed updates, projected charts, screens, cards and light capture. `effect_lights_us` is a subset of light capture, alongside the active effect and draw counts. |
 | `r_cleanWarmDeferReports127` | Defers routine successful geometry and registration reports during the warm timing window. |
 | `r_cleanCaptureProfile` | Enables native capture counters and per-attempt geometry diagnostics. `cleanStaticProfile` reports aggregate CPU counters. |
 | `r_cleanNativeCoverage` | Writes `clean-native-coverage.jsonl` at map admission in an isolated compiled session. Reports native spawn and CPU admission outcomes. |

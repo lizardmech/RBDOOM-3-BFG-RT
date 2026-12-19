@@ -1,5 +1,8 @@
 import replica_emitter_trace;
 import replica_types;
+#ifdef RCP_PRIMARY_MIRRORS
+import replica_material;
+#endif
 import replica_buffers;
 import replica_scene;
 import replica_path;
@@ -70,8 +73,21 @@ void RcpInitialRayGen()
 #endif
     uint seed=RcpHash(index^RcpHash(gRcpSettings.frame));
     Upt04PrimarySurfaceRecord nativePrimary=RcpNativePrimary(pixel,false);
+#ifdef RCP_PRIMARY_MIRRORS
+    // Reject ordinary hits before the receiver decode. Both stages still use
+    // the same final delta eligibility, including overrides and cutouts.
+    if (nativePrimary.geometricNormalAndRoughness.w > kRcpMirrorMaxRoughness) return;
+#endif
     Upt04PreparedDirectMaterial material;
     RcpSurface primary=RcpSurfaceFromPrimary(nativePrimary,index,material);
+#ifdef RCP_PRIMARY_MIRRORS
+    if (!primary.valid || !primary.deltaPrimary) return;
+    float specularDistance;
+    float3 mirror = RcpExactReflection(primary,seed,specularDistance);
+    // Borrow the unpublished current bank only. Keep all four values at FP32
+    // until PATH combines them with Direct and publishes its fresh reservoir.
+    gRcpFresh[index].a = asuint(float4(mirror,specularDistance));
+#else
     RcpTraceValue(1u,primary.pos);RcpTraceValue(2u,primary.ns);RcpTraceValue(3u,primary.wo);RcpTraceValue(4u,primary.albedo);RcpTraceValue(5u,primary.F0);RcpTraceValue(6u,float3(primary.roughness,primary.pSpec,primary.viewDepth));
 #ifdef RCP_RECEIVER_INITIAL_DIAGNOSTICS
     gRcpReceiverInitialValues[index]=(RcpReceiverInitialValues)0;
@@ -167,4 +183,5 @@ void RcpInitialRayGen()
         self.defined?1u:0u,visibility,continuation);
 #endif
 #endif
+#endif // RCP_PRIMARY_MIRRORS
 }

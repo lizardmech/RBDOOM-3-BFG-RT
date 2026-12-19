@@ -27,6 +27,8 @@ using ProjectedDecalKey=std::pair<uint32_t,uint32_t>;
 struct ProjectedFootprint {
   gpu::Uint4 u, v, uv, color;
   idBounds bounds;
+  // CPU only. Indices into the current, revision-checked native batch.
+  uint16_t entry=0, firstIndex=0;
 };
 // Keep ordinary RGB-only stages in one row. Source alpha and
 // independent UV transforms share two optional rows in the same stage stream.
@@ -51,7 +53,12 @@ struct ProjectedDecalBatch {
   ProjectedStages stages;
   std::vector<ProjectedFootprint> footprints;
   std::shared_ptr<const ProjectedStages> film;
-  decal_geometry::EyePayload iris{};
+  // A pool contributes at most one borrowed batch per key. The front end
+  // copies its rows into the frame publication before another pool update.
+  const std::vector<ProjectedFootprint> *borrowed=nullptr;
+  const std::vector<ProjectedFootprint> &Footprints() const {
+    return borrowed ? *borrowed : footprints;
+  }
 };
 
 ProjectedStages ReadProjectedDecalStages(const idMaterial &material, const renderEntity_t &owner,
@@ -186,9 +193,12 @@ ProjectedStages ReadProjectedDecalStages(const idMaterial &material, const rende
   return stages;
 }
 
-uint32_t ProjectedDecalVertexColor(const decalInfo_t &info, int elapsed, float depth) {
-  const float progress=elapsed<=info.stayTime ? 0.f :
+float ProjectedDecalFade(const decalInfo_t &info,int elapsed) {
+  return elapsed<=info.stayTime ? 0.f :
       std::clamp(float(elapsed-info.stayTime)/float(std::max(info.fadeTime,1)),0.f,1.f);
+}
+
+uint32_t ProjectedDecalVertexColor(const decalInfo_t &info,float progress,float depth) {
   uint32_t packed=0;
   for (unsigned c=0;c<4;++c) {
     const float value=std::clamp((info.start[c]+progress*(info.end[c]-info.start[c]))*depth,0.f,1.f);
@@ -203,11 +213,77 @@ uint32_t PackProjectedDecalUv(const idDrawVert &vertex) {
 }
 
 
+// A native ring appends immutable triangles to the last mark and increments
+// its sequence when replacing a slot, including after ReUse(). Padding indices
+// and rejected triangles can leave holes, so populate only visited offsets.
+struct ProjectedMarkCache {
+  static_assert(MAX_DECAL_INDEXES/3<=32);
+  uint64_t sequence=0;
+  uint32_t ready=0;
+  bool transformed=false;
+  idVec3 origin;
+  idMat3 axis;
+  ProjectedFootprint triangles[MAX_DECAL_INDEXES/3];
+
+  void Match(uint64_t current,const renderEntity_t *owner) {
+    if (ready && sequence==current && transformed==(owner!=nullptr) &&
+        (!owner || (!memcmp(&origin,&owner->origin,sizeof(origin)) &&
+                    !memcmp(&axis,&owner->axis,sizeof(axis))))) return;
+    sequence=current;
+    ready=0;
+    transformed=owner!=nullptr;
+    if (owner) {
+      origin=owner->origin;
+      axis=owner->axis;
+    }
+  }
+};
+
+// Front-end scratch only. Receiver identity, span admission, material stages,
+// wet eligibility and layer order are still resolved from the current frame.
+using MarkCacheRing=std::array<std::unique_ptr<ProjectedMarkCache>,MAX_DECALS>;
+std::array<MarkCacheRing,idRenderWorldLocal::MAX_DECAL_SURFACES> projectedMarks;
+
 constexpr size_t MaxAnimatedDecalOwners = 64;
 constexpr size_t MaxAnimatedDecalFootprints = 256;
 
 using ProjectedCharts=std::map<ProjectedDecalKey,std::vector<ProjectedDecalBatch>>;
 using ProjectedFootprints=std::map<ProjectedDecalKey,std::vector<ProjectedFootprint>>;
+
+// Geometry only. Revision covers ring reuse, sub-triangle appends and
+// retirement. Static ranges are immutable within a compiled world. Rigid
+// publication can change both the instance and its receiver model.
+struct ProjectedGroupKey {
+  const idRenderModelDecal *ring;
+  uint64_t revision;
+  int slot;
+  const idRenderEntityLocal *definition;
+  const idRenderModel *model;
+  uint64_t generation;
+  uint32_t instance,modelId;
+  const gpu::DecalReceiverRange *ranges;
+  const idMaterial *material;
+  uint64_t materialRevision;
+  idVec3 origin;
+  idMat3 axis;
+
+  bool Matches(const ProjectedGroupKey &other) const {
+    return ring==other.ring && revision==other.revision && slot==other.slot &&
+        definition==other.definition && model==other.model && generation==other.generation &&
+        instance==other.instance && modelId==other.modelId && ranges==other.ranges &&
+        material==other.material && materialRevision==other.materialRevision &&
+        (!instance || (!memcmp(&origin,&other.origin,sizeof(origin)) &&
+                       !memcmp(&axis,&other.axis,sizeof(axis))));
+  }
+};
+
+struct ProjectedGroupCache {
+  ProjectedGroupKey key;
+  int lastTime,oldest;
+  ProjectedFootprints groups;
+};
+constexpr size_t MaxGroupedFootprintsPerPool=1024;
+std::array<std::unique_ptr<ProjectedGroupCache>,idRenderWorldLocal::MAX_DECAL_SURFACES> projectedGroups;
 
 struct PendingWetDecal {
   const idMaterial *material;
@@ -395,7 +471,7 @@ void AppendAnimatedDecals(idRenderWorldLocal &world,const renderView_t &view,
 
   size_t rows=1+charts.size();
   for (const auto &[key,batches] : charts)
-    for (const auto &batch : batches) rows+=1+batch.stages.rows.size()+4*batch.footprints.size();
+    for (const auto &batch : batches) rows+=1+batch.stages.rows.size()+4*batch.Footprints().size();
   std::map<ProjectedDecalKey,std::vector<ProjectedDecalBatch>> lateCharts;
   size_t chartCount=charts.size();
   for (const auto &[slot,owner] : animatedDecalOwners) {
@@ -437,7 +513,7 @@ void AppendWetProjectedDecals(ProjectedCharts &charts,std::vector<PendingWetDeca
     UnifiedShadingAppend &append) {
   size_t rows=1+charts.size()+5*permanentSpillCount;
   const auto batchRows=[](const ProjectedDecalBatch &batch) {
-    return 1+batch.stages.rows.size()+4*batch.footprints.size();
+    return 1+batch.stages.rows.size()+4*batch.Footprints().size();
   };
   for (const auto &[key,batches] : charts) {
     bool spill=false;
@@ -482,26 +558,38 @@ std::shared_ptr<const std::vector<gpu::Uint4>> PrepareProjectedDecals(idRenderWo
   const bool decals=!r_skipDecals.GetBool();
   const bool overlays=skin && !skin->overlaySlots.empty() && !r_skipOverlays.GetBool();
   const bool eyes=skin && !skin->eyeSlots.empty();
+  const unsigned active=decals ? world.CleanProjectedDecalMask() : 0u;
+  for (size_t pool=0;pool<projectedGroups.size();++pool)
+    if (!(active&(1u<<pool))) projectedGroups[pool].reset();
   if (!decals && !overlays && !eyes) return {};
   std::map<ProjectedDecalKey,std::vector<ProjectedDecalBatch>> charts;
   std::vector<PendingWetDecal> pendingWet;
   bool hasFilm=false;
-  for (unsigned mask=decals ? world.CleanProjectedDecalMask() : 0u,pool=0;mask;mask>>=1,++pool) {
+  for (unsigned mask=active,pool=0;mask;mask>>=1,++pool) {
     if (!(mask&1u)) continue;
     int slot=-1;
     const auto *ring=world.ReadCleanProjectedDecals(pool,slot);
     const auto *def=world.ReadCleanEntityDef(slot);
-    if (!ring || !def || ring->FirstEntry()==ring->EndEntry()) continue;
+    auto &poolCache=projectedGroups[pool];
+    if (!ring || !def || ring->FirstEntry()==ring->EndEntry()) {
+      poolCache.reset();
+      continue;
+    }
     const auto &owner=def->ReadCleanParms();
     const auto area=plan.areaDecalReceivers.find(slot);
-    uint32_t instance=0;
+    uint32_t instance=0,modelId=gpu::Absent;
+    uint64_t generation=def->CleanAreaInputRevision();
     const std::vector<gpu::DecalReceiverRange> *ranges=nullptr;
     if (area!=plan.areaDecalReceivers.end() && area->second.model==owner.hModel) {
       ranges=&area->second.ranges;
-    } else if (const auto *model=rigid.table.FindDecalReceiver(slot,owner.hModel,rigid.cache,instance)) {
+    } else if (const auto *model=rigid.table.FindDecalReceiver(slot,owner.hModel,rigid.cache,instance,nullptr,&generation)) {
       ranges=&model->decalReceiverRanges;
+      modelId=model->modelId;
     }
-    if (!ranges) continue;
+    if (!ranges) {
+      poolCache.reset();
+      continue;
+    }
 
     struct MaterialBatch {
       const idMaterial *material;
@@ -520,7 +608,15 @@ std::shared_ptr<const std::vector<gpu::Uint4>> PrepareProjectedDecals(idRenderWo
     std::stable_sort(batches.begin(),batches.end(),[](const auto &a,const auto &b){
       return a.material->GetSort()<b.material->GetSort();
     });
+    // Keep one group per ring, preferring the first largest batch in draw
+    // order. Other materials must never invalidate its borrowed footprints.
+    const auto largest=std::max_element(batches.begin(),batches.end(),[](const auto &a,const auto &b){
+      return a.entries.size()<b.entries.size();
+    });
     for (const auto &batch : batches) {
+      const bool selected=&batch==&*largest;
+      std::unique_ptr<ProjectedGroupCache> uncached;
+      auto &retained=selected ? poolCache : uncached;
       auto stages=ReadProjectedDecalStages(*batch.material,owner,view,shading,append);
       std::shared_ptr<const ProjectedStages> film;
       if (!stages.count) {
@@ -534,13 +630,36 @@ std::shared_ptr<const std::vector<gpu::Uint4>> PrepareProjectedDecals(idRenderWo
           if (wet.count) film=std::make_shared<ProjectedStages>(std::move(wet));
         }
       }
-      if (!stages.count) continue;
-      ProjectedFootprints footprints;
+      if (!stages.count) {
+        retained.reset();
+        continue;
+      }
+      const auto lifetime=batch.material->GetDecalInfo();
+      const bool retainGroups=selected && !film;
+      const ProjectedGroupKey groupKey{ring,ring->Revision(),slot,def,owner.hModel,generation,
+          instance,modelId,ranges->data(),batch.material,batch.material->CleanMutationVersion(),owner.origin,owner.axis};
+      const int now=view.time[0];
+      if (retained && (!retainGroups || !retained->key.Matches(groupKey) || now<retained->lastTime ||
+          now-retained->oldest>lifetime.stayTime+lifetime.fadeTime)) retained.reset();
+
+      ProjectedFootprints rebuilt;
       std::set<ProjectedDecalKey> filmReceivers;
-      for (const auto *mark : batch.entries) {
-        const auto lifetime=batch.material->GetDecalInfo();
-        const int elapsed=view.time[0]-mark->startTime;
+      std::array<float,MAX_DECALS> progress;
+      int oldest=batch.entries.front()->startTime;
+      size_t count=0;
+      for (size_t entry=0;entry<batch.entries.size();++entry) {
+        const auto *mark=batch.entries[entry];
+        oldest=std::min(oldest,mark->startTime);
+        const int elapsed=now-mark->startTime;
         if (elapsed>lifetime.stayTime+lifetime.fadeTime) continue;
+        progress[entry]=ProjectedDecalFade(lifetime,elapsed);
+        if (retained) continue;
+        auto &cached=projectedMarks[pool][mark->sequence%MAX_DECALS];
+        if (!cached) cached.reset(new ProjectedMarkCache);
+        cached->Match(mark->sequence,instance ? &owner : nullptr);
+        const auto tint=[&](uint32_t i) {
+          return ProjectedDecalVertexColor(lifetime,progress[entry],mark->vertDepthFade[mark->indexes[i]]);
+        };
         for (int spanIndex=0;spanIndex<mark->numReceiverSpans;++spanIndex) {
           const auto &span=mark->receiverSpans[spanIndex];
           const auto range=std::find_if(ranges->begin(),ranges->end(),
@@ -557,6 +676,17 @@ std::shared_ptr<const std::vector<gpu::Uint4>> PrepareProjectedDecals(idRenderWo
             }
           }
           for (uint32_t i=span.firstIndex;i<span.firstIndex+span.numIndexes;i+=3) {
+            const auto indexInMark=i/3;
+            const uint32_t bit=1u<<indexInMark;
+            if (cached->ready&bit) {
+              auto hit=cached->triangles[indexInMark];
+              hit.color={tint(i),tint(i+1),tint(i+2),0};
+              hit.entry=uint16_t(entry);
+              hit.firstIndex=uint16_t(i);
+              rebuilt[key].push_back(hit);
+              ++count;
+              continue;
+            }
             Triangle triangle;
             uint32_t uv[3],color[3];
             for (unsigned corner=0;corner<3;++corner) {
@@ -564,7 +694,7 @@ std::shared_ptr<const std::vector<gpu::Uint4>> PrepareProjectedDecals(idRenderWo
               const auto &v=mark->verts[index];
               triangle[corner]=CardPoint(CardWorldPoint(v.xyz,instance ? &owner : nullptr));
               uv[corner]=PackProjectedDecalUv(v);
-              color[corner]=ProjectedDecalVertexColor(lifetime,elapsed,mark->vertDepthFade[index]);
+              color[corner]=ProjectedDecalVertexColor(lifetime,progress[entry],mark->vertDepthFade[index]);
             }
             Chart chart;
             if (!Chart::FromTriangle(triangle,chart)) continue;
@@ -572,15 +702,40 @@ std::shared_ptr<const std::vector<gpu::Uint4>> PrepareProjectedDecals(idRenderWo
             bounds.Clear();
             for (const auto &point : triangle)
               bounds.AddPoint(idVec3(float(point[0]),float(point[1]),float(point[2])));
-            footprints[key].push_back({
+            auto &items=rebuilt[key];
+            items.push_back({
                 DecalAffineRow(chart.u,chart.origin),DecalAffineRow(chart.v,chart.origin),
-                {uv[0],uv[1],uv[2],CardEdgeOwnership(triangle)},{color[0],color[1],color[2],0},bounds});
+                {uv[0],uv[1],uv[2],CardEdgeOwnership(triangle)},{color[0],color[1],color[2],0},bounds,
+                uint16_t(entry),uint16_t(i)});
+            ++count;
+            cached->triangles[indexInMark]=items.back();
+            cached->ready|=bit;
           }
         }
       }
+      // Native expiry normally invalidates the ring first. Do not cache a
+      // partial group if the view and native clocks straddle that boundary.
+      if (retained) {
+        if (now!=retained->lastTime && now-oldest>lifetime.stayTime) {
+          for (auto &[key,items] : retained->groups) for (auto &item : items) {
+            const auto &mark=*batch.entries[item.entry];
+            const auto tint=[&](int corner) {
+              return ProjectedDecalVertexColor(lifetime,progress[item.entry],
+                  mark.vertDepthFade[mark.indexes[item.firstIndex+corner]]);
+            };
+            item.color={tint(0),tint(1),tint(2),0};
+          }
+        }
+        retained->lastTime=now;
+      } else if (retainGroups && count && count<=MaxGroupedFootprintsPerPool &&
+          now-oldest<=lifetime.stayTime+lifetime.fadeTime) {
+        retained.reset(new ProjectedGroupCache{groupKey,now,oldest,std::move(rebuilt)});
+      }
+      auto &footprints=retained ? retained->groups : rebuilt;
       for (auto &[key,items] : footprints) {
         const bool useFilm=film && filmReceivers.count(key);
-        charts[key].push_back({stages,std::move(items),useFilm ? film : nullptr});
+        if (retained) charts[key].push_back({stages,{},nullptr,&items});
+        else charts[key].push_back({stages,std::move(items),useFilm ? film : nullptr});
         hasFilm|=useFilm;
       }
     }
@@ -588,11 +743,12 @@ std::shared_ptr<const std::vector<gpu::Uint4>> PrepareProjectedDecals(idRenderWo
   if (decals) AppendAnimatedDecals(world,view,plan,shading,append,charts,pendingWet);
   if (hasFilm || !pendingWet.empty())
     AppendWetProjectedDecals(charts,pendingWet,plan.decalSpillBounds.size(),view,shading,append);
-  if (overlays) AppendPosedWounds(world,view,*skin,plan.map->preparedStatic->rigidCount,shading,append,
-      charts,decals ? plan.decalSpillBounds.size() : 0u);
   std::vector<gpu::Uint4> irisRows;
-  if (eyes) AppendPosedEyes(*skin,*plan.map,charts,irisRows,
-      decals ? plan.decalSpillBounds.size() : 0u);
+  decal_geometry::PosedDirectory directory;
+  size_t used=(overlays || eyes) ? ProjectedRowsWithSpill(charts,decals ? plan.decalSpillBounds.size() : 0u) : 0u;
+  if (overlays) AppendPosedWounds(world,view,*skin,plan.map->preparedStatic->rigidCount,shading,append,
+      charts.size(),directory,used);
+  if (eyes) AppendPosedEyes(*skin,*plan.map,charts.size(),directory,irisRows,used);
   struct SpillSource {
     uint32_t permanent=0, projected=0;
     idBounds world;
@@ -611,45 +767,46 @@ std::shared_ptr<const std::vector<gpu::Uint4>> PrepareProjectedDecals(idRenderWo
       }
     }
   }
-  if (charts.empty() && spill.empty()) return {};
-  auto rows=std::make_shared<std::vector<gpu::Uint4>>(1+std::min<size_t>(charts.size(),gpu::CompiledProjectedDecalCharts));
+  if (charts.empty() && !directory.charts && spill.empty()) return {};
+  auto rows=std::make_shared<std::vector<gpu::Uint4>>(
+      1+std::min<size_t>(charts.size()+directory.charts,gpu::CompiledProjectedDecalCharts));
   // The directory is now final. All batch references use the existing
   // projected-row ABI, even on a primitive that also carries wounds.
   const uint32_t irisBase=uint32_t(rows->size());
+  rows->reserve(rows->size()+irisRows.size()+directory.batchRows);
   rows->insert(rows->end(),irisRows.begin(),irisRows.end());
+  size_t cursor=0;
   unsigned chartIndex=0;
   for (const auto &[key,batches] : charts) {
+    directory.PublishBefore(key.first,cursor,*rows,chartIndex,irisBase);
     if (chartIndex==gpu::CompiledProjectedDecalCharts) break;
     size_t size=batches.size();
-    for (const auto &batch : batches) size+=batch.stages.rows.size()+4*batch.footprints.size();
+    for (const auto &batch : batches) size+=batch.stages.rows.size()+4*batch.Footprints().size();
     if (size>gpu::CompiledProjectedDecalRows-rows->size()) continue;
     const auto first=uint32_t(rows->size());
     const bool hasWet=plan.liquidPools && std::any_of(batches.begin(),batches.end(),[](const auto &batch) {
       return batch.stages.wetOnly;
     });
-    if (hasWet) (*rows)[0].w=1u;
+    (*rows)[0].w |= gpu::ProjectedOwnerBit(key.first) | (hasWet ? gpu::ProjectedWetFlag : 0u);
     (*rows)[++chartIndex]={key.first,key.second,first,uint32_t(batches.size()) |
         (hasWet ? gpu::CompiledDecalChartHasWet : 0u)};
     rows->resize(rows->size()+batches.size());
     for (size_t b=0;b<batches.size();++b) {
       const auto &batch=batches[b];
-      if (batch.iris.faces) {
-        (*rows)[first+b]=batch.iris.Batch(irisBase);
-        continue;
-      }
       if (batch.stages.additive) {
         auto &source=spill[key];
         if (!source.projected) source.world.Clear();
         source.projected=chartIndex;
-        for (const auto &footprint : batch.footprints) source.world.AddBounds(footprint.bounds);
+        for (const auto &footprint : batch.Footprints()) source.world.AddBounds(footprint.bounds);
       }
       const auto stageStart=uint32_t(rows->size());
       rows->insert(rows->end(),batch.stages.rows.begin(),batch.stages.rows.end());
       const auto footprintStart=uint32_t(rows->size());
-      for (const auto &v : batch.footprints) rows->insert(rows->end(),{v.u,v.v,v.uv,v.color});
-      (*rows)[first+b]={stageStart,batch.stages.count,footprintStart,uint32_t(batch.footprints.size())};
+      for (const auto &v : batch.Footprints()) rows->insert(rows->end(),{v.u,v.v,v.uv,v.color});
+      (*rows)[first+b]={stageStart,batch.stages.count,footprintStart,uint32_t(batch.Footprints().size())};
     }
   }
+  directory.PublishBefore(gpu::Absent,cursor,*rows,chartIndex,irisBase);
   (*rows)[0].x=chartIndex;
   // Overflow keeps visual charts and leaves first-diffuse BSDF sampling in charge.
   constexpr size_t spillStride=5;

@@ -260,6 +260,9 @@ void Dump(const char *reason, Tick now) {
              "\"timer_slot\":%u,\"timer_generation\":%llu,\"gpu_state\":\"%s\","
              "\"gpu_read_qpc\":%llu,\"gpu_read_backend_frame\":%llu,\"gpu_us\":%.9g,"
              "\"gpu_pass_us\":[%.9g,%.9g,%.9g,%.9g,%.9g],"
+             "\"spatial_present_us\":%.9g,\"optics_us\":%.9g,"
+             "\"posed_us\":%llu,\"projected_us\":%llu,\"screens_us\":%llu,\"cards_us\":%llu,\"lights_us\":%llu,"
+             "\"effect_lights_us\":%llu,\"effect_lights\":%u,\"card_draws\":%u,"
              "\"em_mode\":%u,\"em_calls\":%u,\"em_exact\":%u,\"em_packed\":%u,"
              "\"em_attempt\":[%llu,%llu,%llu,%llu,%llu],\"em_prev\":[%llu,%llu,%llu,%llu,%llu],"
              "\"em_prev_serial\":%llu,\"em_n\":%llu,\"em_old_n\":%llu,\"em_begin\":%llu,\"em_end\":%llu,"
@@ -273,6 +276,9 @@ void Dump(const char *reason, Tick now) {
              b.timer.slot, U64(b.timer.generation), GpuStatus(b.gpuState), U64(b.gpuReadQpc),
              U64(b.gpuReadFrame), b.gpuUs,
              b.compiledGpuUs[0], b.compiledGpuUs[1], b.compiledGpuUs[2], b.compiledGpuUs[3], b.compiledGpuUs[4],
+             b.compiledGpuUs[5], b.compiledGpuUs[6], U64(b.slices.posed), U64(b.slices.projected),
+             U64(b.slices.screens), U64(b.slices.cards), U64(b.slices.lights),
+             U64(b.slices.effectLights), b.slices.effectCount, b.slices.cardDraws,
              e.mode,e.calls,unsigned(e.exact),unsigned(e.packed),
              U64(e.attempted.world),U64(e.attempted.config),U64(e.attempted.history),U64(e.attempted.root),U64(e.attempted.membership),
              U64(e.previous.world),U64(e.previous.config),U64(e.previous.history),U64(e.previous.root),U64(e.previous.membership),
@@ -402,7 +408,7 @@ QuotaSample *QuotaForBackend() noexcept {
 }
 
 void Commit(Root root, uint64_t serial, uint64_t captureUs, uint64_t recordUs,
-            uint64_t submitUs, bool captureProfile) noexcept {
+            uint64_t submitUs, bool captureProfile, CaptureSlices slices) noexcept {
   if (!Ready()) return;
   if (auto *row = recorder.At(recorder.recording)) {
     row->root = root;
@@ -412,6 +418,7 @@ void Commit(Root root, uint64_t serial, uint64_t captureUs, uint64_t recordUs,
     row->recordUs = recordUs;
     row->submitUs = submitUs;
     row->captureProfile = captureProfile;
+    row->slices = slices;
   }
 }
 

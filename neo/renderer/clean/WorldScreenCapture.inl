@@ -38,6 +38,28 @@ static uint64_t nextWorldScreenLease = 0, worldScreenFrame = 0;
 static WorldScreenLightSlots<WorldScreenKey,gpu::WorldScreenLightCapacity> worldScreenLights;
 static std::shared_ptr<const std::vector<gpu::Uint4>> publishedWorldScreenLights;
 
+struct WorldScreenCandidate {
+  WorldScreenKey key;
+  const WorldScreenSurface *screen;
+  idUserInterface *gui;
+  const renderEntity_t *videoOwner;
+  gpu::Affine transform;
+  uint32_t instance;
+  WorldScreenRank rank;
+  int tile;
+  size_t order;
+};
+using PackedScreenLight = std::array<gpu::Uint4,gpu::WorldScreenRowsPerTile>;
+
+// Joined front end only. Never publish pointers to these buffers. An oversized
+// directory is still ranked in full, but its candidate storage is not retained.
+static std::vector<WorldScreenCandidate> screenCandidates;
+static std::vector<PackedScreenLight> screenLights;
+static void ReleaseScreenScratch() {
+  std::vector<WorldScreenCandidate>().swap(screenCandidates);
+  std::vector<PackedScreenLight>().swap(screenLights);
+}
+
 static bool PackWorldScreenRows(const WorldScreenSurface &screen, const gpu::Affine &a,
     uint32_t instance, gpu::Uint4 *rows) {
   // UV and plane coefficients are covectors, including under an authored scale.
@@ -91,20 +113,12 @@ static void PrepareWorldScreens(idRenderWorldLocal &world, const renderView_t &v
       globalFramebuffers_t::WorldScreenWidth*globalFramebuffers_t::WorldScreenColumns);
   if (!globalFramebuffers.ptWorldScreenFBO || !globalFramebuffers.ptWorldScreenAtlas ||
       unifiedShading->TotalImages() >= gpu::WorldScreenAtlasTexture) return;
-  struct Candidate {
-    WorldScreenKey key;
-    const WorldScreenSurface *screen;
-    idUserInterface *gui;
-    const renderEntity_t *videoOwner;
-    gpu::Affine transform;
-    uint32_t instance;
-    WorldScreenRank rank;
-    int tile;
-  };
+  using Candidate = WorldScreenCandidate;
   const WorldScreenProjection projection(camera,renderSystem->GetWidth(),renderSystem->GetHeight());
   const idVec3 eye(camera.origin[0],camera.origin[1],camera.origin[2]);
   const idVec3 forwardAxis(camera.axes[0][0],camera.axes[0][1],camera.axes[0][2]);
-  std::vector<Candidate> candidates;
+  auto &candidates = screenCandidates;
+  candidates.clear();
   std::array<WorldScreenSurface,gpu::WorldScreenTiles> weaponScreens;
   size_t weaponCount=0;
   const auto add = [&](const WorldScreenSurface &screen, const renderEntity_t &parms,
@@ -133,7 +147,7 @@ static void PrepareWorldScreens(idRenderWorldLocal &world, const renderView_t &v
             ? WorldScreenPriority::Direct : WorldScreenPriority::Offscreen;
     const float directionWeight=forward>0 && forward*forward>.4f*distance ? .3f : 1.f;
     const WorldScreenRank rank{priority,directionWeight*distance*(tile>=0 ? .75f : 1.f)};
-    candidates.push_back({key,&screen,gui,gui ? nullptr : &parms,affine,instance,rank,tile});
+    candidates.push_back({key,&screen,gui,gui ? nullptr : &parms,affine,instance,rank,tile,candidates.size()});
   };
   if (world.CleanAreaDirectoryOwned()) {
     const gpu::Affine identity{{1,0,0,0},{0,1,0,0},{0,0,1,0}};
@@ -204,8 +218,9 @@ static void PrepareWorldScreens(idRenderWorldLocal &world, const renderView_t &v
   worldScreenLights.BeginFrame();
   for (const auto &candidate : candidates) worldScreenLights.Keep(candidate.key);
   worldScreenLights.RetireMissing();
-  using PackedLight = std::array<gpu::Uint4,gpu::WorldScreenRowsPerTile>;
-  std::vector<PackedLight> lightRows;
+  using PackedLight = PackedScreenLight;
+  auto &lightRows = screenLights;
+  lightRows.clear();
   if (ptLightScales.screen>0.f) lightRows.reserve(std::min<size_t>(candidates.size(),gpu::WorldScreenLightCapacity));
   for (const auto &candidate : candidates) {
     if (candidate.key.weapon) continue;
@@ -220,20 +235,34 @@ static void PrepareWorldScreens(idRenderWorldLocal &world, const renderView_t &v
   std::sort(lightRows.begin(),lightRows.end(),[](const PackedLight &a,const PackedLight &b) {
     return std::pair(a[0].x,a[5].w)<std::pair(b[0].x,b[5].w);
   });
-  auto snapshot=std::make_shared<std::vector<gpu::Uint4>>();
-  snapshot->reserve(1+lightRows.size()*gpu::WorldScreenRowsPerTile);
-  snapshot->push_back({uint32_t(lightRows.size()),DecalFloat(ptLightScales.screen),0,0});
-  for (auto &light : lightRows) snapshot->insert(snapshot->end(),light.begin(),light.end());
-  if (!publishedWorldScreenLights || publishedWorldScreenLights->size()!=snapshot->size() ||
-      std::memcmp(publishedWorldScreenLights->data(),snapshot->data(),snapshot->size()*sizeof(gpu::Uint4)))
+  // Compare the sorted, zero-padded active rows in place. The immutable
+  // publication can still be in flight when the next picture is scheduled.
+  static_assert(sizeof(PackedLight)==gpu::WorldScreenRowsPerTile*sizeof(gpu::Uint4));
+  const gpu::Uint4 header{uint32_t(lightRows.size()),DecalFloat(ptLightScales.screen),0,0};
+  const size_t count=1+lightRows.size()*gpu::WorldScreenRowsPerTile;
+  if (!publishedWorldScreenLights || publishedWorldScreenLights->size()!=count ||
+      std::memcmp(publishedWorldScreenLights->data(),&header,sizeof(header)) ||
+      (!lightRows.empty() && std::memcmp(publishedWorldScreenLights->data()+1,
+          lightRows.data(),lightRows.size()*sizeof(PackedLight)))) {
+    auto snapshot=std::make_shared<std::vector<gpu::Uint4>>();
+    snapshot->reserve(count);
+    snapshot->push_back(header);
+    for (const auto &light : lightRows) snapshot->insert(snapshot->end(),light.begin(),light.end());
     publishedWorldScreenLights=std::move(snapshot);
+  }
   update.worldScreenLightRows=publishedWorldScreenLights;
 
   // A tile lease follows the camera. The light snapshot above follows the
   // world owner and retains its last completed RGB when a picture is evicted.
-  std::stable_sort(candidates.begin(),candidates.end(),
-      [](const Candidate &a,const Candidate &b){ return a.rank<b.rank; });
-  if (candidates.size()>gpu::WorldScreenTiles) candidates.resize(gpu::WorldScreenTiles);
+  // Only the resident prefix is consumed. Keep the old stable order on ties.
+  const size_t selected=std::min<size_t>(candidates.size(),gpu::WorldScreenTiles);
+  std::partial_sort(candidates.begin(),candidates.begin()+selected,candidates.end(),
+      [](const Candidate &a,const Candidate &b) {
+        if (a.rank<b.rank) return true;
+        if (b.rank<a.rank) return false;
+        return a.order<b.order;
+      });
+  candidates.resize(selected);
   std::array<bool,gpu::WorldScreenTiles> keep{};
   for (const auto &candidate : candidates) {
     if (candidate.tile>=0) keep[candidate.tile]=true;
@@ -321,4 +350,7 @@ static void PrepareWorldScreens(idRenderWorldLocal &world, const renderView_t &v
         resident.lease,light ? light->slot : 0u,light ? light->generation : 0u,candidate.key.weapon);
     tr.guiModel->Clear();
   }
+  candidates.clear();
+  if (candidates.capacity()>gpu::WorldScreenLightCapacity)
+    std::vector<Candidate>().swap(candidates);
 }

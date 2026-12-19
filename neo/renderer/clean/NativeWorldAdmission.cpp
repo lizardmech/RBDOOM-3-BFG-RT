@@ -772,7 +772,7 @@ AdmissionError EvaluateNativeSphere(RootStamp stamp, const idRenderWorldLocal &w
     const idRenderLightLocal &light, InstanceHandle identity, uint64_t revision,
     const NativeGameLightOwner *currentOwner, const renderView_s &view,
     const NativeAdmissionLimits &limits, const NativePortalDomain *domain, NativeSphereLight &owned,
-    std::array<float, 3> *nativeRgb) {
+    std::vector<float> &evaluated, std::array<float, 3> *nativeRgb) {
   const auto &policy = limits.previousSphere;
   const int slot = light.index;
   auto fail = [&](AdmissionCode code, const char *reason, const char *action,
@@ -780,7 +780,8 @@ AdmissionError EvaluateNativeSphere(RootStamp stamp, const idRenderWorldLocal &w
     return AdmissionError{code,stamp,{},observed,limit,reason,action};
   };
   const auto *m = light.lightShader;
-  std::vector<float> evaluated(m->GetNumRegisters());
+  // Reuse capacity only. Each light still gets a fresh, exact-length register set.
+  evaluated.assign(m->GetNumRegisters(),0.f);
   CountNativeLightCapture(&NativeLightCaptureProfile::evaluations);
   CountNativeLightCapture(&NativeLightCaptureProfile::evaluatedRegisters,evaluated.size());
   auto checked=CleanMaterialEvalStatus::Complete;
@@ -804,7 +805,7 @@ AdmissionError EvaluateNativeSphere(RootStamp stamp, const idRenderWorldLocal &w
                   "Provide finite current native evaluation");
   std::array<float, 3> best{};
   float bestPeak = 0;
-  const float nativeScale = cvarSystem->GetCVarFloat("r_lightScale");
+  const float nativeScale = r_lightScale.GetFloat();
   if (!std::isfinite(nativeScale))
     return fail(AdmissionCode::InvalidEvaluation,
                 "Non-finite native light scale",
@@ -989,6 +990,7 @@ AdmissionError NativeWorldMembership::EvaluateLights(RootStamp stamp,const rende
     const NativeAdmissionLimits &limits,const LightCapture &capture,
     const std::shared_ptr<const NativePortalDomain> &domain,std::vector<NativeSphereLight> &lights) const {
     lights.reserve(size_t(capture.count));
+    std::vector<float> evaluated;
     for (int slot = 0; slot < world_->lightDefs.Num(); ++slot) {
       CountNativeLightCapture(&NativeLightCaptureProfile::evaluationSlots);
       if (const auto *light = world_->lightDefs[slot]) {
@@ -997,7 +999,7 @@ AdmissionError NativeWorldMembership::EvaluateLights(RootStamp stamp,const rende
         NativeSphereLight owned;
         const auto *owner = capture.gameLights ? capture.owners[slot] : nullptr;
         if (auto error = EvaluateNativeSphere(stamp, *world_, *light, LightIdentity(slot),
-                lightRevisions_[slot], owner, view, limits, domain.get(), owned))
+                lightRevisions_[slot], owner, view, limits, domain.get(), owned, evaluated))
           return error;
         lights.push_back(owned);
         CountNativeLightCapture(&NativeLightCaptureProfile::outputRows);

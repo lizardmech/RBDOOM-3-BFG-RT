@@ -232,7 +232,8 @@ UptReceiverDecal RcpDecalAtEndpoint(uint instance,uint primitive,uint flags,
 
 UptReceiverDecal RcpWetDecalAtEndpoint(uint instance,uint primitive,uint flags,
     float3 position,float3 towardViewer,float3 normal,bool front,
-    inout Upt04PreparedDirectMaterial material,out bool wet,bool onlyProjectedOrWet=false)
+    inout Upt04PreparedDirectMaterial material,out bool wet,bool onlyProjectedOrWet=false,
+    bool terminalOnly=false)
 {
     const uint2 charts=(flags&15u)<=2u ? RcpDecalCharts(instance,primitive,flags) : uint2(0u);
     wet=false;
@@ -245,6 +246,11 @@ UptReceiverDecal RcpWetDecalAtEndpoint(uint instance,uint primitive,uint flags,
         // film follows material preparation, so restore its sampling floor.
         if (wet) material.roughness=max(material.roughness,0.02f);
     }
+    // Permanent pigment only affects the first reflection or later scattering.
+    // At a terminal hit still resolve projected artwork (including irises) and
+    // any screen backing, where point coverage decides which layer is visible.
+    if (terminalOnly && !wet && charts.x!=0u && charts.y==0u && !UptHasWorldScreen(instance,primitive))
+        return (UptReceiverDecal)0;
     if (onlyProjectedOrWet && !wet && charts.y==0u) return (UptReceiverDecal)0;
     return RcpDecalFromCharts(instance,primitive,flags,charts,position,towardViewer);
 }
@@ -493,7 +499,8 @@ public Upt04GeometryHitSurface RcpDecodeScatter(Upt04HitFacts hit)
 }
 
 public bool RcpTraceScatter(RcpSurface source, float3 sampledDirection,
-    out RcpSurface next, out float3 trueDirection, out float distance, bool nativeEvents = false)
+    out RcpSurface next, out float3 trueDirection, out float distance, bool nativeEvents = false,
+    bool terminalOnly = false)
 {
     next = (RcpSurface)0;
     next.prim = ~0u;
@@ -631,9 +638,16 @@ public bool RcpTraceScatter(RcpSurface source, float3 sampledDirection,
         }
     }
 #endif
-    Upt04PreparedDirectMaterial material =
-        Upt04PrepareSecondaryResponse(geometry, -sampledDirection, response, responseIndex,
+    // This later hit cannot scatter again or certify a reusable zero.
+    // Keep emission, dissolve and light lookup on the original hit.
+    Upt04PreparedDirectMaterial material = (Upt04PreparedDirectMaterial)0;
+    if (terminalOnly) {
+        material.reserved0 = response.flags;
+        material.normal = geometry.geometricNormal;
+    } else {
+        material = Upt04PrepareSecondaryResponse(geometry, -sampledDirection, response, responseIndex,
             RcpSuppressArtworkDiffuse(hit.instanceId, geometry.materialIndex, response));
+    }
 #endif
 #ifdef RCP_COMMITTED_COMPARE
 #if RCP_COMMITTED_INTERFACE
@@ -664,7 +678,7 @@ public bool RcpTraceScatter(RcpSurface source, float3 sampledDirection,
     next.firstHitDecalFront=dot(authoredNormal,next.wo)>0.0;
     bool wet;
     next.decal=RcpWetDecalAtEndpoint(hit.instanceId,hit.primitiveId,geometry.triangleClassAndFlags,
-        next.pos,next.wo,geometry.geometricNormal,next.firstHitDecalFront,material,wet);
+        next.pos,next.wo,geometry.geometricNormal,next.firstHitDecalFront,material,wet,false,terminalOnly);
     next.freshDecalOwned=nativeEvents && source.freshDecalReceiver && next.firstHitDecalFront &&
         (material.reserved0&kUpt04MaterialAlphaTest)==0u &&
         any(next.decal.physicalAdditive>0.0) && RcpFreshDecalEnabled() &&
@@ -1079,7 +1093,7 @@ RcpScreenPoint RcpSampleScreenBacking(uint row, uint seed)
     return sample;
 }
 
-float3 RcpFreshScreenSpill(uint2 pixel, Upt04PrimarySurfaceRecord primary)
+float3 RcpFreshScreenSpill(uint2 pixel, Upt04PrimarySurfaceRecord primary, RcpSurface receiver)
 {
     if (!RcpScreenSpillEnabled()) return 0.0;
     const uint base=RcpWorldScreenLightBase();
@@ -1089,7 +1103,6 @@ float3 RcpFreshScreenSpill(uint2 pixel, Upt04PrimarySurfaceRecord primary)
     if (count==0u || brightness<=0.0) return 0.0;
 
     const uint index=pixel.y*RcpDimensions().x+pixel.x;
-    const RcpSurface receiver=RcpSurfaceFromPrimary(primary,index);
     if (!receiver.valid) return 0.0;
     const uint seed=RcpHash(index^RcpHash(gRcpSettings.frame)^0x95be49adu);
     // A fresh importance-resampled proposal, independent of the stock
@@ -1170,7 +1183,7 @@ float3 RcpFreshScreenSpill(uint2 pixel, Upt04PrimarySurfaceRecord primary)
 #include "replica_effect_card_light.hlsli"
 
 #if RCP_RECEIVER_V1
-float3 RcpFreshWeaponScreenSpill(uint2 pixel, Upt04PrimarySurfaceRecord primary)
+float3 RcpFreshWeaponScreenSpill(uint2 pixel, Upt04PrimarySurfaceRecord primary, RcpSurface receiver)
 {
     if (RcpReflectionDomain() || (primary.materialAndSurface.w&15u)!=kUpt04SurfaceClassSkinnedDeformed)
         return 0.0;
@@ -1181,7 +1194,6 @@ float3 RcpFreshWeaponScreenSpill(uint2 pixel, Upt04PrimarySurfaceRecord primary)
     if (tag==0u || tag>kUptScreenTileCount || (control&UPT_RECEIVER_DEPTH_HACK)==0u) return 0.0;
     const uint ownerRow=base+1u+(tag-1u)*kUptScreenRowsPerTile;
     const uint2 owner=gUptDecalRows[ownerRow].xy;
-    const RcpSurface receiver=RcpSurfaceFromPrimary(primary,pixel.y*RcpDimensions().x+pixel.x);
     if (!receiver.valid) return 0.0;
 
     float3 result=0.0;
@@ -1245,14 +1257,13 @@ float3 RcpWeaponGuiLightTexel(uint index, float2 uv)
         gUpt04MaterialSampler, clamp(uv, halfTexel, 1.0 - halfTexel), 0.0).rgb;
 }
 
-float3 RcpFreshWeaponGuiLight(uint2 pixel, Upt04PrimarySurfaceRecord primary)
+float3 RcpFreshWeaponGuiLight(uint2 pixel, Upt04PrimarySurfaceRecord primary, RcpSurface receiver)
 {
     const RcpWeaponGuiLight light = gRcpNative.weaponGuiLight;
     float3 uvw, direction;
     if (!RcpWeaponGuiLightCoordinates(light, primary.worldPositionAndViewDepth.xyz, uvw, direction) ||
         (primary.materialAndSurface.w & 15u) > kUpt04SurfaceClassSkinnedDeformed ||
         (primary.materialAndSurface.z & 0x40000u) != 0u) return 0.0;
-    const RcpSurface receiver = RcpSurfaceFromPrimary(primary, pixel.y * RcpDimensions().x + pixel.x);
     if (!receiver.valid || dot(receiver.ng, direction) <= 0.0) return 0.0;
     const float3 projection = RcpWeaponGuiLightTexel(light.projectionTexture, uvw.xy);
     const float3 falloff = RcpWeaponGuiLightTexel(light.falloffTexture, float2(uvw.z, 0.5));
@@ -1278,13 +1289,16 @@ public void RcpPresent(uint2 pixel, float3 reflected, Upt04PrimarySurfaceRecord 
                 primary.viewDirectionAndReserved.xyz,!RcpReflectionDomain());
             emission=emission*decal.multiplier+(decal.additive+decal.screenEmission)+decal.irisEmission;
         }
-        value += RcpFreshScreenSpill(pixel,primary);
-        value += RcpFreshSpectrumSpill(pixel,primary);
-        value += RcpFreshDecalSpill(pixel,primary);
-        value += RcpFreshEffectCardLight(pixel,primary);
-        value += RcpFreshWeaponGuiLight(pixel, primary);
+        // All fresh proposals use the same scattering material. Keep view emission
+        // separate above for screen/iris gain and non-scattering light bodies.
+        const RcpSurface receiver = RcpSurfaceFromPrimary(primary, pixel.y * RcpDimensions().x + pixel.x);
+        value += RcpFreshScreenSpill(pixel, primary, receiver);
+        value += RcpFreshSpectrumSpill(pixel, primary, receiver);
+        value += RcpFreshDecalSpill(pixel, primary, receiver);
+        value += RcpFreshEffectCardLight(pixel, primary, receiver);
+        value += RcpFreshWeaponGuiLight(pixel, primary, receiver);
 #if RCP_RECEIVER_V1
-        value += RcpFreshWeaponScreenSpill(pixel,primary);
+        value += RcpFreshWeaponScreenSpill(pixel, primary, receiver);
 #endif
 #endif
         value += emission;

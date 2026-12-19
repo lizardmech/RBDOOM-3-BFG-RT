@@ -411,6 +411,7 @@ private:
   uint32_t maxOutputVertices_ = 0;
   uint32_t retirementDelay_ = 4;
   uint64_t frameCounter_ = 0;
+  uint32_t lastJointCount_ = 0;
   uint64_t revision_ = 0;
   uint64_t nextGeneration_ = 1;
   uint32_t activeCount_ = 0;

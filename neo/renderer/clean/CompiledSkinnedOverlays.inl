@@ -58,7 +58,7 @@ size_t ProjectedRowsWithSpill(const ProjectedCharts &charts,size_t permanentSpil
   for (const auto &[key,batches] : charts) {
     bool spill=false;
     for (const auto &batch : batches) {
-      rows+=1+batch.stages.rows.size()+4*batch.footprints.size();
+      rows+=1+batch.stages.rows.size()+4*batch.Footprints().size();
       spill|=batch.stages.additive;
     }
     if (spill) rows+=5;
@@ -71,8 +71,8 @@ size_t ProjectedRowsWithSpill(const ProjectedCharts &charts,size_t permanentSpil
 // Multiple backing triangles may share the eye, but a second possible head
 // surface, an unproven backing or a full row bank keeps the keyed iris.
 void AppendPosedEyes(UnifiedSkinnedFrameUpdate &skin,const OwnedNativeRoot &root,
-    ProjectedCharts &charts,std::vector<gpu::Uint4> &irisRows,size_t permanentSpillCount) {
-  size_t rows=ProjectedRowsWithSpill(charts,permanentSpillCount);
+    size_t otherCharts,decal_geometry::PosedDirectory &directory,
+    std::vector<gpu::Uint4> &irisRows,size_t &rows) {
   const float scale=1.75f*(root.emission.Enabled() ? root.emission.scale : 1.f);
   const uint32_t gains=F32toF16(scale*ptEmissiveViewGain) |
       (uint32_t(F32toF16(scale*ptLightScales.emissive))<<16);
@@ -128,20 +128,17 @@ void AppendPosedEyes(UnifiedSkinnedFrameUpdate &skin,const OwnedNativeRoot &root
       if (surface==gpu::Absent || aperture.empty() || aperture.size()!=eye.faces.size()) continue;
       std::vector<ProjectedDecalKey> keys;
       keys.reserve(receivers.size());
-      size_t newKeys=0;
       for (const auto &candidate : receivers) if (candidate.ordinal==surface) {
         keys.emplace_back(instance,candidate.primitive);
-        newKeys+=!charts.count(keys.back());
       }
       const decal_geometry::EyePayload payload{uint32_t(irisRows.size()),uint32_t(aperture.size())};
-      if (!payload.Reserve(rows,charts.size(),keys.size(),newKeys)) continue;
+      if (!directory.Append(keys,payload,rows,otherCharts)) continue;
       const uint32_t flags=uint32_t(eye.add ? ProjectedBlend::IrisAdd : ProjectedBlend::IrisFilter) |
           (repeat==TR_REPEAT ? uint32_t(ProjectedRepeat) : 0u) |
           (repeat==TR_CLAMP_TO_ZERO ? uint32_t(ProjectedBlackBorder) : 0u);
       irisRows.push_back({(eye.imageIndex<<ProjectedImageShift)|flags,
           DecalFloat(eye.tint[0]),DecalFloat(eye.tint[1]),DecalFloat(eye.tint[2])});
       for (const auto &face : aperture) irisRows.insert(irisRows.end(),{face.u,face.v,face.uv,face.color});
-      for (const auto &key : keys) charts[key].emplace_back().iris=payload;
       slot.eyeOnReceiver[e]=1;
     }
   }
@@ -149,12 +146,11 @@ void AppendPosedEyes(UnifiedSkinnedFrameUpdate &skin,const OwnedNativeRoot &root
 
 void AppendPosedWounds(idRenderWorldLocal &world,const renderView_t &view,
     const UnifiedSkinnedFrameUpdate &skin,uint32_t rigidCount,UnifiedShadingCache &shading,
-    UnifiedShadingAppend &append,ProjectedCharts &charts,size_t permanentSpillCount) {
+    UnifiedShadingAppend &append,size_t otherCharts,decal_geometry::PosedDirectory &directory,size_t &rows) {
   if (skin.overlaySlots.empty()) return;
 
   // Preserve ordinary charts and the finite spill directory. Group a
   // complete native overlay before admitting it, never truncate its mesh.
-  size_t rows=ProjectedRowsWithSpill(charts,permanentSpillCount);
   for (const auto dense : skin.overlaySlots) {
     const auto &slot=skin.activeSlots[dense];
     const auto *def=world.ReadCleanEntityDef(int(slot.entityHandle));
@@ -173,7 +169,7 @@ void AppendPosedWounds(idRenderWorldLocal &world,const renderView_t &view,
     // Mirror UnifiedSkinnedGpu::PrepareAndRecord. Dense index can change
     // every frame; neither the entity handle nor the BLAS slot is the ID.
     const uint32_t instance=2u+rigidCount+dense;
-    const auto before=charts.size();
+    const auto before=directory.charts;
     std::vector<idVec3> points;
     for (unsigned i=ring.EndEntry();i!=ring.FirstEntry();) {
       const auto &mark=ring.ReadEntry(--i);
@@ -193,9 +189,6 @@ void AppendPosedWounds(idRenderWorldLocal &world,const renderView_t &view,
         const auto &v=mesh.Vertices()[mark.verts[j].vertexNum];
         points[j]=CardAffinePoint(PosedOverlayPoint(v,joints,owner.numJoints),slot.currentTransform);
       }
-      size_t extra=0,newKeys=0;
-      std::vector<std::pair<ProjectedDecalKey,ProjectedFootprint>> pieces;
-      pieces.reserve(mark.numSourceTriangles);
       for (int t=0;t<mark.numSourceTriangles;++t) {
         const uint32_t source=uint32_t(mark.sourceTriangles[t]);
         if (source>=range->count) continue;
@@ -211,25 +204,16 @@ void AppendPosedWounds(idRenderWorldLocal &world,const renderView_t &view,
         }
         Chart chart;
         if (!valid || !Chart::FromTriangle(triangle,chart)) continue;
-        const ProjectedDecalKey key{instance,range->first+source};
-        const bool newKey=!charts.count(key);
-        newKeys+=newKey;
-        extra+=newKey+1+stages.rows.size()+4;
-        if (charts.size()+newKeys>gpu::CompiledProjectedDecalCharts ||
-            rows+extra>gpu::CompiledProjectedDecalRows) { pieces.clear(); break; }
-        pieces.emplace_back(key,ProjectedFootprint{
+        // Each overlay owns the complete native triangle, including its edges.
+        directory.QueueTriangle({instance,range->first+source},
             DecalAffineRow(chart.u,chart.origin),DecalAffineRow(chart.v,chart.origin),
-            {uv[0],uv[1],uv[2],56u},{~0u,~0u,~0u,0u},bounds_zero});
+            {uv[0],uv[1],uv[2],56u});
       }
-      // Each mesh triangle has its own key. All its edges belong to the
-      // hit triangle, so a shared edge never needs a second owner test.
-      if (pieces.empty()) continue;
-      rows+=extra;
-      for (auto &[key,piece] : pieces) charts[key].push_back({stages,{piece}});
+      directory.CommitWound(stages.rows,rows,otherCharts);
     }
     if (projected && cvarSystem->GetCVarBool("r_cleanNativeCoverage"))
       common->Printf("Compiled posed overlays: owner=%u generation=%llu instance=%u surfaces=%u charts=%u time_ms=%d\n",
           slot.entityHandle,(unsigned long long)slot.generation,instance,ring.EndEntry()-ring.FirstEntry(),
-          unsigned(charts.size()-before),view.time[0]);
+          unsigned(directory.charts-before),view.time[0]);
   }
 }

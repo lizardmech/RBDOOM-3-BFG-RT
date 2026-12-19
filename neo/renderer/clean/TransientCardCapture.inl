@@ -72,7 +72,28 @@ static idVec3 CardTransform(const gpu::Affine &a,const idVec3 &p) {
 // beam/sprite models supply their own facing.
 enum class CardInput { Mesh, ParticleSnapshot, GeneratedQuad };
 
-static void CaptureTransientSurface(TransientCardFrame &frame, const idMaterial &material,
+// Shared only within the synchronous capture. Draws own copies of all vertex
+// and stage data before the next surface can reuse these buffers.
+struct CardCaptureScratch {
+  struct EvaluatedStage {
+    std::array<float,4> color;
+    float uv[2][3];
+    uint32_t image, flags;
+    stageVertexColor_t vertexColor;
+    float alphaTest, stageAlpha;
+    uint32_t bumpImage = UINT32_MAX, bumpAddress = 0;
+    std::array<float,4> bumpS{1,0,0,0}, bumpT{0,1,0,0};
+  };
+  std::vector<EvaluatedStage> active;
+  struct Quad {
+    std::array<idDrawVert,4> verts;
+    std::array<triIndex_t,6> order;
+  };
+  std::vector<Quad> visible;
+  std::vector<idDrawVert> vertices;
+};
+
+static void CaptureTransientSurface(CardCaptureScratch &scratch,TransientCardFrame &frame, const idMaterial &material,
     const renderEntity_t &parms, const renderView_t &view, const TransientCardFrustum &frustum,
     const idDrawVert *verts, const triIndex_t *indices, int numVerts, int numIndices,
     const gpu::Affine *affine, const gpu::Affine *joints, uint32_t jointCount, bool weapon,
@@ -120,16 +141,9 @@ static void CaptureTransientSurface(TransientCardFrame &frame, const idMaterial 
   if (material.CleanEvaluateRegisters(regs.data(),inputs,view.shaderParms,
       time,parms.referenceSound,1024) != CleanMaterialEvalStatus::Complete) return;
 
-  struct EvaluatedStage {
-    std::array<float,4> color;
-    float uv[2][3];
-    uint32_t image, flags;
-    stageVertexColor_t vertexColor;
-    float alphaTest, stageAlpha;
-    uint32_t bumpImage = UINT32_MAX, bumpAddress = 0;
-    std::array<float,4> bumpS{1,0,0,0}, bumpT{0,1,0,0};
-  };
-  std::vector<EvaluatedStage> active;
+  using EvaluatedStage = CardCaptureScratch::EvaluatedStage;
+  auto &active=scratch.active;
+  active.clear();
   const auto stageMatrix = [&](const textureStage_t &texture, float (&matrix)[2][3]) {
     if (!texture.hasMatrix) return true;
     for (int row=0;row<2;++row) {
@@ -340,7 +354,8 @@ static void CaptureTransientSurface(TransientCardFrame &frame, const idMaterial 
     if (size_t(numIndices) * active.size() > available ||
         active.size() > Card::DrawLimit-frame.draws.size() ||
         !std::all_of(indices,indices+numIndices,[&](triIndex_t i) { return i<numVerts; })) return;
-    std::vector<idDrawVert> vertices(verts,verts+numVerts);
+    auto &vertices=scratch.vertices;
+    vertices.assign(verts,verts+numVerts);
     float depth = 0.f;
     for (auto &v : vertices) {
       idVec3 position = v.xyz, normal, tangent;
@@ -405,10 +420,7 @@ static void CaptureTransientSurface(TransientCardFrame &frame, const idMaterial 
     return;
   }
 
-  struct Quad {
-    std::array<idDrawVert,4> verts;
-    std::array<triIndex_t,6> order;
-  };
+  using Quad = CardCaptureScratch::Quad;
   // Pure additive quads in a native surface share texture, sort depth and
   // stage constants. Keep individual draws for local lighting and alpha masks.
   const bool batch = snapshot && !lit && std::all_of(active.begin(),active.end(),[](const EvaluatedStage &s) {
@@ -419,7 +431,8 @@ static void CaptureTransientSurface(TransientCardFrame &frame, const idMaterial 
   const size_t uploadLimit = available/6/active.size();
   const size_t quadLimit = batch ? uploadLimit : std::min(stagesLeft,uploadLimit);
   if (!quadLimit) return;
-  std::vector<Quad> visible;
+  auto &visible=scratch.visible;
+  visible.clear();
   float batchDepth = 0.f;
   for (int first=0; first<numVerts; first+=4) {
     Quad pending{};
@@ -492,7 +505,7 @@ static void CaptureTransientSurface(TransientCardFrame &frame, const idMaterial 
   if (snapshot) frame.particleVertices += frame.vertices.size()-firstVertex;
 }
 
-static void CaptureSurfaceParticles(TransientCardFrame &frame,const idMaterial &material,
+static void CaptureSurfaceParticles(CardCaptureScratch &scratch,TransientCardFrame &frame,const idMaterial &material,
     const renderEntity_t &parms,const renderView_t &view,const TransientCardFrustum &frustum,
     const idDrawVert *verts,const triIndex_t *indices,int numVerts,int numIndices,
     const gpu::Affine &affine,const gpu::Affine *joints,uint32_t jointCount,bool weapon,
@@ -535,6 +548,7 @@ static void CaptureSurfaceParticles(TransientCardFrame &frame,const idMaterial &
   source.verts=const_cast<idDrawVert*>(verts);
   source.indexes=const_cast<triIndex_t*>(indices);
   struct State {
+    CardCaptureScratch &scratch;
     TransientCardFrame &frame;
     const renderEntity_t &parms;
     const renderView_t &view;
@@ -545,7 +559,7 @@ static void CaptureSurfaceParticles(TransientCardFrame &frame,const idMaterial &
     const idDeclParticle &particle;
     UnifiedShadingCache &shading;
     UnifiedShadingAppend &append;
-  } state{frame,parms,view,frustum,affine,weapon,viewPolicy,*decl,shading,append};
+  } state{scratch,frame,parms,view,frustum,affine,weapon,viewPolicy,*decl,shading,append};
   R_EmitSurfaceParticles(source,joints ? posedJoints : nullptr,parms,view,*decl,
       material.Deform()==DFRM_PARTICLE,&particleBudget,&state,
       [](void *ctx,const idParticleStage &stage,const idDrawVert *v,int nv,const triIndex_t *ix,int ni) {
@@ -554,7 +568,7 @@ static void CaptureSurfaceParticles(TransientCardFrame &frame,const idMaterial &
         for (; ordinal < state.particle.stages.Num(); ++ordinal)
           if (state.particle.stages[ordinal] == &stage) break;
         const auto source = CardSourceStage(&state.particle, ordinal, stage.material);
-        CaptureTransientSurface(state.frame,*stage.material,state.parms,state.view,state.frustum,
+        CaptureTransientSurface(state.scratch,state.frame,*stage.material,state.parms,state.view,state.frustum,
             v,ix,nv,ni,&state.affine,nullptr,0,state.weapon,CardInput::GeneratedQuad,0.f,state.viewPolicy,source,
             state.shading,state.append);
       });
@@ -564,6 +578,7 @@ static std::shared_ptr<TransientCardFrame> PrepareTransientCards(idRenderWorldLo
     const CompiledWorldPublication &compiled,const renderView_t &view, const NativeCameraSnapshot &camera, const UnifiedSkinnedFrameUpdate *skin,
     UnifiedShadingCache &shading, UnifiedShadingAppend &append) {
   TransientCardFrame frame;
+  CardCaptureScratch scratch;
   frame.nativeNear = r_znear.GetFloat() * (view.cramZNear ? .25f : 1.f);
   const TransientCardFrustum frustum{camera};
   const auto &viewPolicy = LoadCardViewPolicy(compiled.map->snapshot.stamp.world);
@@ -573,10 +588,10 @@ static std::shared_ptr<TransientCardFrame> PrepareTransientCards(idRenderWorldLo
       const idDrawVert *verts,const triIndex_t *indices,int nv,int ni,const gpu::Affine &affine,
       const gpu::Affine *joints,uint32_t jointCount,bool weapon,const idBounds &bounds) {
     if (HasSurfaceParticleDeform(material))
-      CaptureSurfaceParticles(frame,material,parms,view,frustum,verts,indices,nv,ni,affine,joints,jointCount,
+      CaptureSurfaceParticles(scratch,frame,material,parms,view,frustum,verts,indices,nv,ni,affine,joints,jointCount,
           weapon,bounds,particleBudget,sourceBudget,viewPolicy,shading,append);
     else
-      CaptureTransientSurface(frame,material,parms,view,frustum,verts,indices,nv,ni,&affine,joints,jointCount,
+      CaptureTransientSurface(scratch,frame,material,parms,view,frustum,verts,indices,nv,ni,&affine,joints,jointCount,
           weapon,CardInput::Mesh,0.f,viewPolicy,{},shading,append);
   };
   for (const auto handle : unifiedRigid->table.CardOwners()) {
@@ -620,7 +635,7 @@ static std::shared_ptr<TransientCardFrame> PrepareTransientCards(idRenderWorldLo
       for (int i=0;i<model->NumSurfaces();++i) {
         const auto surface = model->ReadCleanSurface(i);
         const auto mesh = surface.Geometry();
-        if (surface.Shader() && mesh) CaptureTransientSurface(frame,*surface.Shader(),*smoke,view,frustum,
+        if (surface.Shader() && mesh) CaptureTransientSurface(scratch,frame,*surface.Shader(),*smoke,view,frustum,
             mesh.Vertices(),mesh.Indices(),mesh.NumVerts(),mesh.NumIndexes(),
             nullptr,nullptr,0,false,CardInput::ParticleSnapshot,0.f,viewPolicy,{},shading,append);
       }
@@ -667,7 +682,7 @@ static std::shared_ptr<TransientCardFrame> PrepareTransientCards(idRenderWorldLo
       const auto *authored = surface.Shader();
       const auto *material = authored ? R_RemapShaderBySkin(authored,parms.customSkin,parms.customShader) : nullptr;
       const auto mesh = surface.Geometry();
-      if (material && mesh) CaptureTransientSurface(frame,*material,parms,view,frustum,
+      if (material && mesh) CaptureTransientSurface(scratch,frame,*material,parms,view,frustum,
           mesh.Vertices(),mesh.Indices(),mesh.NumVerts(),mesh.NumIndexes(),
           &affine,nullptr,0,parms.weaponDepthHack,
           prt ? CardInput::ParticleSnapshot : CardInput::GeneratedQuad,depthHack,viewPolicy,

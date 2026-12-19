@@ -40,6 +40,7 @@ struct Pipeline {
   std::vector<std::pair<nvrhi::BufferHandle,uint64_t>> shadingAllocations;
   std::vector<std::pair<nvrhi::TextureHandle,uint64_t>> imageAllocations;
   std::map<std::string, std::unique_ptr<OfflineStage>> stages;
+  std::unique_ptr<OfflineStage> primaryMirrors;
   std::unique_ptr<SceneTimeline> timeline;
   nvrhi::CommandListHandle warmCommand96;
   std::vector<std::shared_ptr<LightingFrame>> lightFrames;
@@ -225,18 +226,27 @@ struct Pipeline {
               "ssbos","gUptMaterialOverrides","","",true,false});
         activeSchema=&mergedSchema;
       }
-      const auto shaderName = StageBinaryName(owner, stageName, cutoutDirect);
-      auto stage=std::make_unique<OfflineStage>(*resources, *activeSchema, shaders, false,
-                                                measureCold ? &createUs : nullptr,
-                                                shaderName.empty()?nullptr:shaderName.c_str());
-      if (measureCold) {
-        (stage->rayPipeline ? coldSetup.rt : coldSetup.compute) += createUs;
-        if (createUs > coldSetup.slowest) {
-          coldSetup.slowest = createUs;
-          coldSetup.slowestStage = schema.name;
+      auto shaderName = StageBinaryName(owner, stageName, cutoutDirect);
+      auto makeStage = [&](const std::string &binary) {
+        auto stage = std::make_unique<OfflineStage>(*resources, *activeSchema, shaders, false,
+            measureCold ? &createUs : nullptr, binary.empty() ? nullptr : binary.c_str());
+        if (measureCold) {
+          (stage->rayPipeline ? coldSetup.rt : coldSetup.compute) += createUs;
+          if (createUs > coldSetup.slowest) {
+            coldSetup.slowest = createUs;
+            coldSetup.slowestStage = schema.name;
+          }
         }
+        return stage;
+      };
+      // Only the compiled decal pipeline publishes wet films. Separate its
+      // deterministic mirror work from the stochastic diffuse continuation.
+      if (owner.fixedMap && owner.fixedMap->liquidPools &&
+          shaderName == "path-merged-rigid-no-shadow-cutout-front-cutout-visible-sky") {
+        primaryMirrors = makeStage(shaderName + "-mirrors");
+        shaderName += "-residual";
       }
-      stages.emplace(schema.name, std::move(stage));
+      stages.emplace(schema.name, makeStage(shaderName));
     }
   }
 

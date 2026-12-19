@@ -81,7 +81,10 @@ uint UptWorldScreenRange(uint instance,uint primitive,uint start)
         primitive+=instance&0x7fffffu;
         instance=0u;
     }
-    uint occupied=gUptDecalRows[base].x & (~0u << start);
+    // Freestanding and weapon pictures participate in their own projections.
+    // Neither has an opaque backing range to search.
+    const uint4 header=gUptDecalRows[base];
+    uint occupied=header.x & ~(header.y | header.w) & (~0u << start);
     while (occupied!=0u) {
         const uint tile=firstbitlow(occupied);
         occupied &= occupied-1u;
@@ -141,7 +144,8 @@ public uint UptFindProjectedDecal(uint instance,uint primitive)
 {
     const uint base=gUptDecalRows[0].x;
     if (base==0u) return 0u;
-    const uint count=gUptDecalRows[base].x;
+    const uint4 header=gUptDecalRows[base];
+    const uint count=header.x;
     if (count==0u) return 0u;
     if ((instance&0x800000u)!=0u) {
         primitive+=instance&0x7fffffu;
@@ -149,6 +153,10 @@ public uint UptFindProjectedDecal(uint instance,uint primitive)
     } else if (instance<2u) {
         return 0u;
     }
+    // A collision only costs the original exact search. Header bit 0 is
+    // reserved for wet projections. Zero owner bits allow older row producers.
+    const uint owners=header.w & ~1u;
+    if (owners!=0u && (owners & (2u << (instance % 31u)))==0u) return 0u;
     uint lo=1u,hi=count+1u;
     while (lo<hi) {
         const uint mid=(lo+hi)>>1u;

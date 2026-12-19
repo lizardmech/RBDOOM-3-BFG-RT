@@ -321,11 +321,21 @@ public:
     }
   }
 
+  // Scoped to one glass Record call. Far and near use the same camera, light
+  // list, geometry and pane depth. Only the glass shader reads its changing
+  // snapshot and screen offsets. Never carry draw pointers across frames.
+  struct Batch {
+    std::vector<Draw> visible;
+    nvrhi::Rect bounds;
+    nvrhi::BindingSetHandle rasterSet, resolveSet;
+    bool extended=false;
+  };
+
   template<class View>
-  void Record(nvrhi::IDevice *device,nvrhi::ICommandList *cmd,const std::string &dir,
+  void PrepareBatch(Batch &batch,nvrhi::IDevice *device,nvrhi::ICommandList *cmd,const std::string &dir,
       const OfflineStage &path,const nvrhi::BindingSetVector &pathSets,nvrhi::ITexture *hdr,
       nvrhi::ITexture *receiver,nvrhi::ITexture *depth,const View &view,const TransientCardFrame *frame,
-      const std::vector<SphereLightRecord> &lights,uint32_t phase,float emissiveViewScale,uint64_t budget) {
+      const std::vector<SphereLightRecord> &lights,float emissiveViewScale,uint64_t budget) {
     using namespace nvrhi;
     if (!frame || frame->draws.empty()) return;
     static_assert(sizeof(View)==144);
@@ -337,7 +347,7 @@ public:
         SpectrumFrame::MaxLights*sizeof(SpectrumLightBinding);
     if (required>budget) return;
     Rect scissor(int(output.width),0,int(output.height),0);
-    std::vector<Draw> visible;
+    auto &visible=batch.visible;
     visible.reserve(frame->draws.size());
     bool extended=false;
     std::array<bool,BlendCount> needed{};
@@ -411,6 +421,29 @@ public:
       for (size_t i=0;i<frame->lights.size();++i) bindings[i] = frame->lights[i].binding;
       cmd->writeBuffer(lights_,bindings.data(),frame->lights.size()*sizeof(bindings[0]));
     }
+    batch.bounds=scissor;
+    batch.rasterSet=rasterSet;
+    batch.resolveSet=resolveSet;
+    batch.extended=extended;
+  }
+
+  void Record(const Batch &batch,nvrhi::ICommandList *cmd,const nvrhi::BindingSetVector &pathSets,
+      nvrhi::ITexture *hdr,const TransientCardFrame *frame,uint32_t phase,const nvrhi::Rect &panes) {
+    using namespace nvrhi;
+    if (!batch.resolveSet) return;
+    const auto &output=hdr->getDesc();
+    const bool half=output.format==Format::RGBA16_FLOAT;
+    const bool extended=batch.extended;
+    // Pane depth is cleared to 1 outside the optical scissor. There the
+    // shader's stored<1 test cannot admit any far fragment. Leave the near
+    // phase uncut, including cards that span a pane boundary.
+    const auto clip=[&](const Rect &r) {
+      if (phase!=1) return r;
+      return Rect(std::max(r.minX,panes.minX),std::min(r.maxX,panes.maxX),
+                  std::max(r.minY,panes.minY),std::min(r.maxY,panes.maxY));
+    };
+    const Rect scissor=clip(batch.bounds);
+    if (scissor.width()<=0 || scissor.height()<=0) return;
     // RR is an external producer. Make the selected HDR writes visible to
     // compute even when no optical pass was recorded this frame.
     VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -429,10 +462,12 @@ public:
     cmd->setGraphicsState(gs);
     cmd->draw(DrawArguments().setVertexCount(3));
 
-    gs.setPipeline(raster_).addBindingSet(rasterSet).addBindingSet(pathSets[1]);
-    for (const auto &draw : visible) {
+    gs.setPipeline(raster_).addBindingSet(batch.rasterSet).addBindingSet(pathSets[1]);
+    for (const auto &draw : batch.visible) {
+      const Rect rect=clip(draw.rect);
+      if (rect.width()<=0 || rect.height()<=0) continue;
       if (extended) gs.setPipeline(extendedRaster_[ExtendedBlend(draw.source->flags)]);
-      gs.viewport=ViewportState().addViewport(viewport).addScissorRect(draw.rect);
+      gs.viewport=ViewportState().addViewport(viewport).addScissorRect(rect);
       cmd->setGraphicsState(gs);
       const Push data{{draw.source->firstVertex,draw.source->image,draw.source->flags,phase},
           draw.illumination,{frame->nativeNear,draw.source->depthHack,
@@ -442,7 +477,7 @@ public:
       cmd->draw(DrawArguments().setVertexCount(draw.source->vertexCount));
     }
     ComputeState cs;
-    cs.setPipeline(extended ? extendedResolve_[half] : resolve_[half]).addBindingSet(resolveSet);
+    cs.setPipeline(extended ? extendedResolve_[half] : resolve_[half]).addBindingSet(batch.resolveSet);
     cmd->setComputeState(cs);
     const Push rect{{uint32_t(scissor.minX),uint32_t(scissor.minY),uint32_t(scissor.maxX),uint32_t(scissor.maxY)},{},{}};
     cmd->setPushConstants(&rect,sizeof(rect));
