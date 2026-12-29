@@ -603,7 +603,9 @@ const RigidModelEntry &RigidModelCache::GetOrBuild(const RigidModelKey &key,
     const uint32_t candidateFlags = isCutout
         ? (3u | (noEmitterShadow ? gpu::CandidateNoEmitterShadow : 0u))
         : (noEmitterShadow ? gpu::CandidateNoEmitterShadow : 0u);
-    const uint32_t triangleClass = 1u | (frontCutout || unitAlphaImage ? gpu::CompiledFrontCutout : 0u);
+    const bool cutoutShadow = isCutout && cls.structuralCutout;
+    const uint32_t triangleClass = 1u | (frontCutout || unitAlphaImage ? gpu::CompiledFrontCutout : 0u) |
+        (cutoutShadow ? gpu::CompiledCutoutShadow : 0u);
 
     AdmittedSurface item;
     item.ordinal = uint32_t(ordinal);
@@ -635,7 +637,9 @@ const RigidModelEntry &RigidModelCache::GetOrBuild(const RigidModelKey &key,
 
     totalVerts += uint64_t(tri.NumVerts());
     totalIndices += uint64_t(tri.NumIndexes());
-    anyCastingSurface |= cls.castsShadow;
+    // Keep eligible triangles reachable by shadow rays even for a model
+    // entirely authored noShadows. Entity suppression still wins at TLAS time.
+    anyCastingSurface |= cls.castsShadow || cutoutShadow;
     anyCutout |= isCutout;
   }
 
@@ -768,11 +772,13 @@ const RigidModelEntry &RigidModelCache::GetOrBuild(const RigidModelKey &key,
       for (int t = 0; t < nIdx / 3; ++t) {
         RigidEmissionTriangle source;
         source.surface = surf.ordinal;
+        source.editorMaterialKey = uint16_t(cls.editorMaterialKey);
         source.primitive = uint32_t(t);
         source.canonical = localPrim + uint32_t(t);
         source.material = surf.materialIndex;
         source.stableMaterial = surf.stableMaterialId;
         source.texture = surf.emissiveInfo.bindlessIndex;
+        source.emissionRepeat = surf.emissiveInfo.repeat && cls.emissive && cls.emissive->GetDeclaredRepeat()==TR_REPEAT;
         source.width = surf.emissiveInfo.width;
         source.height = surf.emissiveInfo.height;
         source.color = cls.emissiveColor;
@@ -782,6 +788,13 @@ const RigidModelEntry &RigidModelCache::GetOrBuild(const RigidModelKey &key,
         source.usesEntityRgb = surfaceUsesEntityRgb || surf.conditionalBinding != gpu::Absent;
         source.conditionalBinding = surf.conditionalBinding;
         source.layered = (surf.candidateFlags & gpu::MaterialLayeredEmitter) != 0;
+        if (source.layered && source.conditionalBinding < entry.conditionalBindings.size()) {
+          const auto &binding=entry.conditionalBindings[source.conditionalBinding];
+          // Preserve the lane count, not a claim that the branches are exclusive.
+          // StageKey verifies the exact pair under the declaration lease.
+          if (binding.stages.empty() && binding.layers.stages.size()<=2)
+            source.panelStages=uint8_t(binding.layers.stages.size());
+        }
         bool valid = true;
         idVec3 authoredNormal(0, 0, 0);
         for (int corner = 0; corner < 3; ++corner) {

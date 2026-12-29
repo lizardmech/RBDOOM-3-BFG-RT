@@ -4,6 +4,7 @@ import upt_scene_bindings;
 import upt04_primary_surface_live_contract;
 import upt04_material_live_contract;
 import upt04_material_classifier;
+import upt_material_response;
 import upt04_material_emission;
 import upt04_material_alpha_clip;
 import upt04_material_texture_decode;
@@ -250,37 +251,21 @@ public Upt04PreparedDirectMaterial Upt04PrepareSecondaryResponse(
         if ((gUpt04Control.availabilityFlags
                 & kUpt04MaterialLegacySpecmapToPbr) != 0u)
         {
-            const float specularLuminance = dot(
-                float3(0.2125f, 0.7154f, 0.0721f), specularTexel);
-            specularF0 = float3(0.04f);
-            const float contrastMid = 0.214f;
-            float contrast = saturate(
-                (specularLuminance - contrastMid) / (1.0f - contrastMid));
-            contrast += saturate(specularLuminance / contrastMid) - 1.0f;
-            contrast = exp2(2.0f * contrast);
-            specularF0 *= contrast;
-            const float encodedBrightness = saturate(2.0f * specularLuminance);
-            const float linearBrightness =
-                Upt04MaterialSrgbToLinear(encodedBrightness);
-            const float specularPower = max(
-                0.0f,
-                (8.0f * linearBrightness) / max(specularF0.y, 1.0e-4f)
-                    - 2.0f);
-            specularF0 *= min(
-                1.0f,
-                linearBrightness / max(specularF0.y * 0.25f, 1.0e-4f));
-            roughness = sqrt(2.0f / (specularPower + 2.0f));
-            const float metallic = step(0.7f, saturate(1.0f - roughness));
-            const float3 linearSpecular =
-                Upt04MaterialSrgbToLinear3(specularTexel);
-            specularF0 = lerp(specularF0, linearSpecular, metallic);
-            roughness = sqrt(roughness);
+            UptLegacyPBRFromSpecmap(specularTexel, specularF0, roughness);
         }
     }
 
-#if UPT_COMPILED_DECALS
-    const float3 editorInputBase = baseColor;
-#endif
+    const bool nativeRmao = hasSpecularTexel &&
+        Upt04MatClassRoute(material) == kUpt04MatClassRouteRealPbrRmao;
+    const bool encodedArtwork = hasDiffuseTexture && !forceDebugAlbedo &&
+        (material.flags & kUptMaterialAdditiveArtwork) == 0u;
+    // Legacy flow and iris effects already include a shader-controlled tint.
+    const bool regularDiffuse = surfaceClass <= kUpt04SurfaceClassSkinnedDeformed &&
+        !UptOpaqueFlow(material.flags) &&
+        !(surfaceClass == kUpt04SurfaceClassSkinnedDeformed &&
+            (material.flags & kUpt04AlphaClipFromDiffuseDarkKey) != 0u);
+    const float3 bsdfBase = UptBsdfBaseColor(baseColor, encodedArtwork && (nativeRmao || regularDiffuse));
+    baseColor = bsdfBase;
     Upt04ApplyMaterialClassifier(
         material,
         baseColor,
@@ -291,7 +276,7 @@ public Upt04PreparedDirectMaterial Upt04PrepareSecondaryResponse(
 
 #if UPT_COMPILED_DECALS
     UptApplyMaterialOverride(material.padding0 >> 16u, material.flags,
-        specularUv, editorInputBase,
+        specularUv, bsdfBase,
         baseColor, specularF0, roughness);
 #endif
     result.normal = Upt05OpenPbrSafeNormalize(

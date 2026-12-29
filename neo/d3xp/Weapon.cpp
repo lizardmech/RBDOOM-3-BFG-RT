@@ -571,6 +571,7 @@ void idWeapon::Restore( idRestoreGame* savefile )
 	if( guiLightHandle >= 0 )
 	{
 		guiLightHandle = gameRenderWorld->AddLightDef( &guiLight );
+		if( weaponDef ) renderer_clean::NativeEffectLightCreated( guiLightHandle, "display", weaponDef->GetName() );
 	}
 
 	savefile->ReadInt( muzzleFlashHandle );
@@ -652,6 +653,7 @@ void idWeapon::Restore( idRestoreGame* savefile )
 	if( nozzleGlowHandle >= 0 )
 	{
 		nozzleGlowHandle = gameRenderWorld->AddLightDef( &nozzleGlow );
+		renderer_clean::NativeWeaponGlowCreated( nozzleGlowHandle, weaponDef, nullptr );
 	}
 
 	savefile->ReadVec3( nozzleGlowColor );
@@ -721,6 +723,7 @@ void idWeapon::Restore( idRestoreGame* savefile )
 		if( newLight.lightHandle >= 0 )
 		{
 			newLight.lightHandle = gameRenderWorld->AddLightDef( &newLight.light );
+			renderer_clean::NativeWeaponGlowCreated( newLight.lightHandle, weaponDef, newLight.name );
 		}
 		weaponLights.Set( newLight.name, newLight );
 	}
@@ -2215,6 +2218,7 @@ void idWeapon::UpdateNozzleFx()
 		nozzleGlow.shaderParms[ SHADERPARM_TIMEOFFSET ]	= -MS2SEC( gameLocal.time );
 		GetGlobalJointTransform( true, ventLightJointView, nozzleGlow.origin, nozzleGlow.axis );
 		nozzleGlowHandle = gameRenderWorld->AddLightDef( &nozzleGlow );
+		renderer_clean::NativeWeaponGlowCreated( nozzleGlowHandle, weaponDef, nullptr );
 	}
 
 	GetGlobalJointTransform( true, ventLightJointView, nozzleGlow.origin, nozzleGlow.axis );
@@ -2805,6 +2809,7 @@ void idWeapon::PresentWeapon( bool showViewModel )
 				else
 				{
 					light->lightHandle = gameRenderWorld->AddLightDef( &light->light );
+					renderer_clean::NativeWeaponGlowCreated( light->lightHandle, weaponDef, light->name );
 				}
 			}
 		}
@@ -2858,6 +2863,7 @@ void idWeapon::PresentWeapon( bool showViewModel )
 		else
 		{
 			guiLightHandle = gameRenderWorld->AddLightDef( &guiLight );
+			if( weaponDef ) renderer_clean::NativeEffectLightCreated( guiLightHandle, "display", weaponDef->GetName() );
 		}
 		renderer_clean::NativeWeaponGuiLightPresented( *this );
 	}

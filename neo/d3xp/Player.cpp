@@ -5960,8 +5960,21 @@ void idPlayer::UpdateWeapon()
 	weapon.GetEntity()->PresentWeapon( CanShowWeaponViewmodel() );
 }
 
-// RB
-bool idPlayer::UsesClassicFlashlight()
+bool idPlayer::IsEquippedFlashlight( const idWeapon* candidate ) const
+{
+	if( !candidate || candidate != weapon.GetEntity() || currentWeapon < 0 || currentWeapon != weapon_flashlight )
+	{
+		return false;
+	}
+	// The weapon entity is reused. Require the actual linked declaration
+	// to agree with the equipped slot, including during weapon changes.
+	const auto* def = weapon.GetEntity()->GetDeclEntityDef();
+	char slot[32];
+	idStr::snPrintf( slot, sizeof( slot ), "def_weapon%d", currentWeapon );
+	return def && !idStr::Icmp( def->GetName(), spawnArgs.GetString( slot ) );
+}
+
+bool idPlayer::UsesClassicFlashlight() const
 {
 	return ( ( ng_classicFlashlight.GetBool() || fileSystem->IsDoom2004() ) && !common->IsMultiplayer() );
 }
@@ -6096,7 +6109,7 @@ void idPlayer::UpdateFlashlight()
 		}
 		else
 		{
-			flashlight.GetEntity()->GetWeaponDef( "weapon_flashlight_new", 0 );
+			flashlight.GetEntity()->GetWeaponDef( MountedFlashlightDef(), 0 );
 		}
 		flashlight.GetEntity()->SetIsPlayerFlashlight( true );
 

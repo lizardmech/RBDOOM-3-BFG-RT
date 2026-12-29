@@ -2,6 +2,7 @@
 #pragma once
 
 #include "GpuContract.h"
+#include "SkinnedTriangleTables.h"
 #include "OrdinaryGlass.h"
 #include "MaterialSurfaceClassifier.h"
 #include "SceneState.h"
@@ -41,7 +42,8 @@ struct UnifiedSkinnedArenaLimits {
   uint32_t maxSlots = 256;
   uint32_t maxDispatches = 512;
   uint32_t maxJoints = 16384;
-  uint32_t maxActiveTriangles = 393216;
+  uint32_t maxActiveTriangles = 393216; // sum over instances, including repeated models
+  uint32_t maxMetadataTriangles = 393216; // distinct active variants
   uint64_t maxGpuBytes = 512ull << 20;
 };
 
@@ -165,9 +167,7 @@ struct SkinnedVariantEntry {
   std::vector<Eye> eyes;
   // Accepted bind surface ordinal -> primitive after opaque/cutout ordering.
   std::vector<gpu::DecalReceiverRange> overlayReceivers;
-  std::vector<gpu::TriangleFact> primaryFacts;
-  std::vector<gpu::CandidatePolicy> candidatePolicies;
-  std::vector<uint32_t> routeTriangles; // 9 uint32 words per triangle (36B)
+  SkinnedTriangleData triangles;
   struct DissolveSurface {
     const idMaterial *material = nullptr;
     SkinnedDissolveRecipe recipe;
@@ -217,6 +217,7 @@ struct ActiveSkinnedSlot {
   uint64_t generation = 0;
   uint32_t outputVertexBase = 0;
   uint32_t outputVertexCount = 0;
+  uint32_t metadataBase = 0;
   uint32_t currentJointOffset = 0;
   uint32_t previousJointOffset = gpu::Absent;
   uint32_t jointCount = 0;
@@ -238,7 +239,7 @@ struct UnifiedSkinnedFrameUpdate {
   uint32_t bindVertexHighwater = 0;
   uint32_t bindIndexHighwater = 0;
   uint32_t outputVertexHighwater = 0;
-  uint32_t activeTriangleCount = 0;
+  SkinnedTriangleLayout triangles;
   uint32_t activeDispatchCount = 0;
   float viewmodelNearPlane = 0.0f;
   std::vector<SkinnedBindAppend> bindAppends;
@@ -422,6 +423,7 @@ private:
   uint64_t slotsRetired_ = 0;
   bool warnedSlotsFull_ = false;
   bool warnedOutputFull_ = false;
+  bool warnedTrianglesFull_ = false;
 
   std::vector<EntityRecord> entities_;
   std::vector<uint32_t> liveHandles_;

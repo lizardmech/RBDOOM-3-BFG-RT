@@ -332,6 +332,8 @@ class idRenderModelMD5 : public idRenderModelStatic
 {
 	friend class				idRenderModelGLTF;
 public:
+	static bool HasBindCompanion( const char* source );
+	bool LoadedWithCompanion() const { return bindCompanion; }
 	~idRenderModelMD5() override { PurgeModel(); }
 	void				InitFromFile( const char* fileName, const idImportOptions* options ) override;
 	bool				LoadBinaryModel( idFile* file, const ID_TIME_T sourceTimeStamp, const ID_TIME_T declSourceTimeStamp ) override;
@@ -376,6 +378,8 @@ private:
 	idList<idJointQuat, TAG_MODEL>	defaultPose;
 	idList<idJointMat, TAG_MODEL>	invertedDefaultPose;
 	idList<idMD5Mesh, TAG_MODEL>	meshes;
+	bool bindCompanion = false; // also track rejected companions for explicit reload
+	bool ApplyBindCompanion( const byte* source, size_t sourceSize );
 	std::vector<std::unique_ptr<srfTriangles_t>> cleanBindTriangles;
 	std::vector<modelSurface_t> cleanBindSurfaces;
 	mutable std::atomic<bool> cleanBindPrivate{ false };

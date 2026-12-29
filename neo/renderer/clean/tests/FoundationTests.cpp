@@ -874,6 +874,68 @@ static void CompiledThreeSurfaceProp() {
     CHECK(!prepared);
 }
 
+static void CompiledCutoutShadowPolicy() {
+    using namespace native_frontend;
+    OwnedNativeRoot map;
+    map.snapshot.stamp=Stamp(1);
+    auto product=std::make_shared<native_frontend::Products>();
+    product->nativeStaticArea=true;
+    product->instance={{1,42,1},Mesh(),Transform(0)};
+    product->geometry.vertices.resize(3);
+    for (auto& vertex : product->geometry.vertices) {
+        vertex.normal[2]=1; vertex.tangent[0]=1; vertex.bitangent[1]=1; vertex.sign=1;
+    }
+    product->geometry.vertices[1].position[0]=1;
+    product->geometry.vertices[2].position[1]=1;
+    product->geometry.indices={0,1,2};
+    product->geometry.surfaces={{0,0,3,0,3}};
+    auto image=std::make_shared<Image>();
+    image->revision={10,1};
+    image->width=image->height=4;
+    image->usage=Image::Usage::Diffuse;
+    image->encoding=Image::Encoding::YCoCg;
+    image->packedFormat=Image::PackedFormat::BC3;
+    image->packed.resize(16);
+    image->mips.push_back({4,4,0,16,16});
+    auto& surface=product->surfaceMaterials.emplace_back();
+    surface.image=image;
+    surface.imageRevision=image->revision;
+    surface.material.declaration="perforated interaction";
+    surface.material.registers={1};
+    surface.material.stages=2;
+    auto mask=std::make_shared<Image>(*image);
+    mask->revision={11,1};
+    mask->usage=Image::Usage::Coverage;
+    mask->encoding=Image::Encoding::GreenAlpha;
+    mask->packedFormat=Image::PackedFormat::BC1;
+    mask->packed.resize(8);
+    mask->mips={{4,4,0,8,8}};
+    auto& binding=product->opaqueSurfaces.emplace_back();
+    binding.coverage=mask;
+    binding.coverageRevision=mask->revision;
+    binding.alphaCutoff=.5f;
+    map.products={product};
+    map.snapshot.instances={product->instance};
+    StaticPrepareLimits limits{2,3,3,1,1,2,16,1048576};
+    for (unsigned bits=0;bits<8;++bits) {
+        binding.frontCutout=(bits&1)!=0;
+        binding.noEmitterShadow=(bits&2)!=0;
+        binding.cutoutShadow=(bits&4)!=0;
+        std::vector<uint32_t> draws;
+        std::shared_ptr<const PreparedStaticWorld> prepared;
+        const auto error=PrepareCompiledStaticWorld(map,limits,{},draws,prepared);
+        if (error) std::fprintf(stderr,"Cutout area preparation: %s\n",error.reason);
+        CHECK(!error);
+        CHECK(prepared->policies.size()==1 && prepared->facts.size()==1);
+        const auto& policy=prepared->policies.front();
+        CHECK(policy.triangleClass==prepared->facts.front().triangleClassAndFlags);
+        CHECK(policy.triangleClass==((binding.frontCutout?g::CompiledFrontCutout:0u) |
+                                     (binding.cutoutShadow?g::CompiledCutoutShadow:0u)));
+        CHECK(policy.materialFlags==(3u | (binding.noEmitterShadow?g::CandidateNoEmitterShadow:0u)));
+        CHECK(prepared->coverage[1]!=g::Absent && prepared->coverage[3]==0x3f000000u);
+    }
+}
+
 static void CompiledMoverLifecycle() {
     SceneTimeline timeline(8);
     auto rows=std::make_shared<FixedMapSceneRows>();
@@ -2144,14 +2206,14 @@ static void StaticDecalChartEncoding() {
     constexpr uint32_t forceGeometric = 0x00010000u;
     constexpr uint32_t emissiveStageOff = 0x00040000u;
     constexpr uint32_t receiverFlag = 0x00100000u;
-    constexpr uint32_t independentFlags = forceGeometric | emissiveStageOff | receiverFlag | CompiledFrontCutout;
+    constexpr uint32_t independentFlags = forceGeometric | emissiveStageOff | receiverFlag | CompiledFrontCutout | CompiledCutoutShadow;
     CHECK(EncodeCompiledStaticDecalChart(4095u) == CompiledStaticDecalChartMask);
     CHECK((CompiledStaticDecalChartMask & (independentFlags | 0xffu)) == 0u);
     for (uint32_t chart : {0u, 1u, 2u, 4u, 16u, 256u, 4079u}) {
         const uint32_t encoded = EncodeCompiledStaticDecalChart(chart);
         CHECK(((encoded >> 8u) & 0xffu) + ((encoded >> 16u) & 0xf00u) == chart);
         CHECK((encoded & independentFlags) == 0u);
-        for (uint32_t flag : {forceGeometric, emissiveStageOff, receiverFlag, CompiledFrontCutout})
+        for (uint32_t flag : {forceGeometric, emissiveStageOff, receiverFlag, CompiledFrontCutout, CompiledCutoutShadow})
             CHECK(((encoded | flag) & independentFlags) == flag);
     }
 }
@@ -2700,6 +2762,7 @@ int main() {
         {"passive casing diagnostic", CasingDiagnostic},
         {"production static chunks/materials", StaticPreparationChunks},
         {"completed-empty logical membership", EmptyLogicalMembership},
+        {"cutout shadow eligibility preserves winding, native policy and coverage", CompiledCutoutShadowPolicy},
         {"compiled mover accepted lifecycle across banks", CompiledMoverLifecycle},
         {"animated area UV keeps per-stage and owner bank state", AnimatedAreaUvRows},
         {"physical light body requires unit BC3 alpha and independent coverage", CertifiedLightBodyAlpha},

@@ -180,6 +180,7 @@ public Upt04UnifiedLightRecord Upt04LoadCurrentLightEvaluationRecord(
         const uint4 chunk5 = gUpt04CurrentLights[chunkBase + 5u];
         const uint4 chunk6 = gUpt04CurrentLights[chunkBase + 6u];
         light.normalAndArea = asfloat(chunk1);
+        light.flags = chunk4.z;
         light.materialOrLightId = chunk4.w;
         light.instanceId = chunk5.x;
         light.primitiveIndex = chunk5.y;
@@ -192,6 +193,14 @@ public Upt04UnifiedLightRecord Upt04LoadCurrentLightEvaluationRecord(
         const uint4 chunk3 = gUpt04CurrentLights[chunkBase + 3u];
         light.uvOrDoomParams = asfloat(chunk3);
         light.flags = chunk4.z;
+        if (Upt04IsRectangle(light) || Upt04IsProjector(light))
+        {
+            light.normalAndArea = asfloat(gUpt04CurrentLights[chunkBase + 1u]);
+            const uint4 chunk5 = gUpt04CurrentLights[chunkBase + 5u];
+            light.instanceId = chunk5.x;
+            light.primitiveIndex = chunk5.y;
+            light.padding0 = gUpt04CurrentLights[chunkBase + 6u].w;
+        }
     }
     return light;
 #elif UPT04_PACKED_LIGHT_RECORD

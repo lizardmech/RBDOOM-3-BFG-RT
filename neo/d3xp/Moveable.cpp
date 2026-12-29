@@ -30,6 +30,7 @@ If you have questions concerning this license or the applicable additional terms
 #pragma hdrstop
 
 #include "Game_local.h"
+#include "../renderer/clean/NativeWorldAdmission.h"
 #include "../renderer/Model_local.h"
 #include "../renderer/clean/NativeAdmission.h"
 
@@ -1004,6 +1005,7 @@ void idExplodingBarrel::Restore( idRestoreGame* savefile )
 	if( lightDefHandle != -1 )
 	{
 		lightDefHandle = gameRenderWorld->AddLightDef( &light );
+		if( state != BURNING ) renderer_clean::NativeEffectLightCreated( lightDefHandle, "barrel", GetEntityDefName() );
 	}
 	if( particleModelDefHandle != -1 )
 	{
@@ -1222,6 +1224,7 @@ void idExplodingBarrel::AddLight( const char* name, bool burn )
 	light.shaderParms[ SHADERPARM_BLUE ] = 2.0f;
 	light.shaderParms[ SHADERPARM_ALPHA ] = 2.0f;
 	lightDefHandle = gameRenderWorld->AddLightDef( &light );
+	if( !burn ) renderer_clean::NativeEffectLightCreated( lightDefHandle, "barrel", GetEntityDefName() );
 	lightTime = gameLocal.serverTime;
 	BecomeActive( TH_THINK );
 }

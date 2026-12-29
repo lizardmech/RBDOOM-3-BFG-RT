@@ -33,6 +33,7 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "RenderCommon.h"
 #include "Model_local.h"
+#include "Md5Tbn.h"
 #include "../idlib/AllocationObserver.h"
 #include "../framework/InventoryPaths.h"
 
@@ -143,6 +144,10 @@ bool idMD5Mesh::ParseMesh( idLexer& parser, int numJoints, const idJointMat* joi
 		parser.Error( "Invalid size: %s", token.c_str() );
 	}
 
+	if( sizeof( triIndex_t ) == 2 && count > 65536 )
+	{
+		parser.Error( "MD5 surface '%s' has %d vertices. Split it into locally indexed mesh blocks (65536 vertices maximum each).", shaderName.c_str(), count );
+	}
 	this->numVerts = count;
 
 	idList<idVec2> texCoords;
@@ -182,7 +187,7 @@ bool idMD5Mesh::ParseMesh( idLexer& parser, int numJoints, const idJointMat* joi
 	//
 	parser.ExpectTokenString( "numtris" );
 	count = parser.ParseInt();
-	if( count < 0 )
+	if( count < 0 || count > INT_MAX / 3 )
 	{
 		parser.Error( "Invalid size: %d", count );
 	}
@@ -195,9 +200,16 @@ bool idMD5Mesh::ParseMesh( idLexer& parser, int numJoints, const idJointMat* joi
 		parser.ExpectTokenString( "tri" );
 		parser.ParseInt();
 
-		tris[ i * 3 + 0 ] = parser.ParseInt();
-		tris[ i * 3 + 1 ] = parser.ParseInt();
-		tris[ i * 3 + 2 ] = parser.ParseInt();
+		for( int k = 0; k < 3; ++k )
+		{
+			// Validate before R_BuildDeformInfo narrows the original integers.
+			const int index = parser.ParseInt();
+			if( index < 0 || index >= numVerts )
+			{
+				parser.Error( "MD5 surface '%s' triangle %d references vertex %d outside [0,%d)", shaderName.c_str(), i, index, numVerts );
+			}
+			tris[ i * 3 + k ] = index;
+		}
 	}
 
 	//
@@ -809,6 +821,11 @@ bool idRenderModelMD5::LoadBinaryModel( idFile* file, const ID_TIME_T sourceTime
 		file->ReadBig( deform.numIndexes );
 		file->ReadBig( deform.numMirroredVerts );
 		file->ReadBig( deform.numDupVerts );
+		if( sizeof( triIndex_t ) == 2 && ( deform.numSourceVerts > 65536 || deform.numOutputVerts > 65536 ) )
+		{
+			common->Warning( "Oversized cached MD5 surface in '%s', mesh %d. Re-export with smaller mesh blocks.", name.c_str(), i );
+			return false;
+		}
 
 		int numSilEdges;
 		file->ReadBig( numSilEdges );
@@ -867,6 +884,7 @@ bool idRenderModelMD5::LoadBinaryModel( idFile* file, const ID_TIME_T sourceTime
 		file->ReadBig( meshes[i].surfaceNum );
 	}
 
+	bindCompanion = false;
 	CompleteCleanMd5Source( privateBind );
 	return true;
 }
@@ -971,6 +989,58 @@ void idRenderModelMD5::WriteBinaryModel( idFile* file, ID_TIME_T* _timeStamp ) c
 	}
 }
 
+static idStr BindCompanionPath( const char* source )
+{
+	idStr path( source );
+	path.SetFileExtension( "md5tbn" );
+	return path;
+}
+
+bool idRenderModelMD5::HasBindCompanion( const char* source )
+{
+	// Packaged games can have only the binary. An orphan must not disable it.
+	return fileSystem->GetFileLength( BindCompanionPath( source ) ) >= 0 &&
+		fileSystem->GetFileLength( source ) > 0;
+}
+
+bool idRenderModelMD5::ApplyBindCompanion( const byte* source, size_t sourceSize )
+{
+	static_assert( sizeof( idDrawVert ) == 32 && offsetof( idDrawVert, normal ) == 16 &&
+		offsetof( idDrawVert, tangent ) == 20 && offsetof( idDrawVert, color ) == 24 &&
+		offsetof( idDrawVert, color2 ) == 28, "MD5TBN1 needs packed draw vertices" );
+
+	std::vector<md5tbn::Surface> surfaces;
+	surfaces.reserve( meshes.Num() );
+	uint64 limit = 24;
+	for( int i = 0; i < meshes.Num(); ++i )
+	{
+		const deformInfo_t* d = meshes[i].deformInfo;
+		if( !d || d->numSourceVerts <= 0 || d->numSourceVerts > 65536 ||
+			d->numOutputVerts < d->numSourceVerts || d->numOutputVerts > 65536 ||
+			d->numIndexes <= 0 || d->numIndexes % 3 || d->numMirroredVerts < 0 ||
+			d->numMirroredVerts != d->numOutputVerts - d->numSourceVerts )
+		{
+			return false;
+		}
+		limit += 12 + 8 * d->numSourceVerts;
+		surfaces.push_back( { unsigned( d->numSourceVerts ), unsigned( d->numOutputVerts ),
+			unsigned( d->numIndexes ), unsigned( d->numMirroredVerts ), d->mirroredVerts,
+			reinterpret_cast<byte*>( d->verts ) } );
+	}
+
+	int expected = 0;
+	idFileLocal file( OpenFileReadWithSizePreflight( BindCompanionPath( name ), limit, expected ) );
+	const int length = file ? file->Length() : 0;
+	if( length < 24 || uint64( length ) > limit )
+	{
+		return false;
+	}
+	std::vector<byte> bytes( length );
+	return file->Read( bytes.data(), length ) == length &&
+		md5tbn::Apply( bytes.data(), bytes.size(), md5tbn::Crc32( source, sourceSize ),
+			surfaces.data(), surfaces.size() );
+}
+
 /*
 ====================
 idRenderModelMD5::LoadModel
@@ -988,6 +1058,7 @@ void idRenderModelMD5::LoadModel()
 	int			num;
 	int			parentNum;
 	idToken		token;
+	std::vector<char> source; // outlive the non-owning lexer
 	idLexer		parser( LEXFL_ALLOWPATHNAMES | LEXFL_NOSTRINGESCAPECHARS );
 
 	if( !purged )
@@ -996,7 +1067,26 @@ void idRenderModelMD5::LoadModel()
 	}
 	purged = false;
 
-	if( !parser.LoadFile( name ) )
+	bindCompanion = HasBindCompanion( name );
+	if( bindCompanion )
+	{
+		// Hash exactly the bytes being parsed, including whitespace and CRLF.
+		idFileLocal mesh( fileSystem->OpenFileRead( name ) );
+		const int length = mesh ? mesh->Length() : 0;
+		if( length <= 0 )
+		{
+			MakeDefaultModel();
+			return;
+		}
+		source.resize( size_t( length ) + 1, 0 );
+		if( mesh->Read( source.data(), length ) != length ||
+			!parser.LoadMemory( source.data(), length, name ) )
+		{
+			MakeDefaultModel();
+			return;
+		}
+	}
+	else if( !parser.LoadFile( name ) )
 	{
 		MakeDefaultModel();
 		return;
@@ -1077,6 +1167,21 @@ void idRenderModelMD5::LoadModel()
 	{
 		parser.ExpectTokenString( "mesh" );
 		privateBind &= meshes[i].ParseMesh( parser, defaultPose.Num(), poseMat );
+	}
+
+	// R_BuildDeformInfo has finalized mirror splits and derived the fallback
+	// frames. Replace only complete, validated blocks before any publication.
+	if( bindCompanion )
+	{
+		if( privateBind && !id_allocation_observer::Active() &&
+			ApplyBindCompanion( reinterpret_cast<const byte*>( source.data() ), source.size() - 1 ) )
+		{
+			common->Printf( "Applied MD5TBN1 bind frames to %s (%d blocks)\n", name.c_str(), meshes.Num() );
+		}
+		else
+		{
+			common->Warning( "Rejected %s, using derived MD5 frames", BindCompanionPath( name ).c_str() );
+		}
 	}
 
 	// calculate the bounds of the model

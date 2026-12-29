@@ -207,7 +207,7 @@ void idProjectile::Restore( idRestoreGame* savefile )
 
 	if( lightDefHandle >= 0 )
 	{
-		lightDefHandle = gameRenderWorld->AddLightDef( &renderLight );
+		AddProjectileLight();
 	}
 }
 
@@ -297,6 +297,22 @@ idProjectile::~idProjectile()
 {
 	StopSound( SND_CHANNEL_ANY, false );
 	FreeLightDef();
+}
+
+// A bound missile can start emitting in its creator's hand. Launch
+// updates the existing handle, so its preset must already follow it.
+// Explode frees this handle before creating a separate impact light.
+void idProjectile::AddProjectileLight()
+{
+	lightDefHandle = gameRenderWorld->AddLightDef( &renderLight );
+	if( state == CREATED || state == LAUNCHED )
+	{
+		renderer_clean::NativeEffectLightCreated( lightDefHandle, "flight", GetEntityDefName() );
+	}
+	else if( state == EXPLODED )
+	{
+		renderer_clean::NativeEffectLightCreated( lightDefHandle, "explosion", GetEntityDefName() );
+	}
 }
 
 /*
@@ -595,7 +611,7 @@ void idProjectile::AddParticlesAndLight()
 		}
 		else
 		{
-			lightDefHandle = gameRenderWorld->AddLightDef( &renderLight );
+			AddProjectileLight();
 		}
 	}
 }

@@ -1,4 +1,5 @@
 #if UPT_COMPILED_DECALS
+import upt_material_response;
 [[vk::binding(575,3)]] ByteAddressBuffer gUptMaterialOverrides;
 
 // Dynamic interactions, fallback albedo, sky, and special light/dissolve bodies
@@ -10,6 +11,14 @@ public bool UptMaterialMapCompatible(uint flags)
 
 // Keep the row layout in step with gpu::MaterialEditRowStart/Bytes.
 uint UptMaterialEditRow(uint key) { return 16u + 48u * key; }
+
+public bool UptHasCutoutShadowEdits() { return (gUptMaterialOverrides.Load(0u) & 4u) != 0u; }
+
+public uint UptCutoutShadowMode(uint key)
+{
+    if (key == 0u) return 0u;
+    return (gUptMaterialOverrides.Load(UptMaterialEditRow(key) + 12u) >> 3u) & 3u;
+}
 
 float3 UptMaterialMapTexel(uint offset, uint width, int2 pixel)
 {
@@ -73,7 +82,7 @@ public void UptApplyMaterialOverride(uint key, uint flags, float2 uv, float3 inp
     float metalness = 0.0f;
     if (sampleRoughness || sampleMetalness) {
         const float2 value = UptSampleMaterialMap(response, uv).xy;
-        if (sampleRoughness) roughness = (response.w & 2u) != 0u ? max(0.05f, value.x) : value.x;
+        if (sampleRoughness) roughness = UptAuthoredRoughness(value.x);
         metalness = value.y;
     }
     if (useRoughness) roughness = float((edit.x >> 2u) & 32767u) / 32767.0f;

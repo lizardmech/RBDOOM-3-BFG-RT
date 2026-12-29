@@ -6,7 +6,7 @@ constexpr uint32_t MaxMaterialReferenceSide = 2048;
 constexpr uint64_t MaterialReferenceBytes = 32u << 20;
 enum MaterialResponseFlags : uint32_t {
   BitmapMetalness = 1u,
-  TypedRoughnessFloor = 2u,
+  NativeTypedRoughness = 2u, // Preserve package provenance, including old exports with bit 1 set.
   NativeDerivedRoughness = 4u
 };
 
@@ -149,10 +149,10 @@ bool ParsePackages(const std::optional<std::string> &bytes, PackageRecords &reco
           entry.source >> entry.width >> entry.height >> entry.flags >> std::quoted(entry.encoding)) ||
         (row >> extra) || !inventory_paths::Components(name, false) ||
         name != inventory_paths::Normalize(name) || role.empty() ||
-        entry.flags > (BitmapMetalness | TypedRoughnessFloor | NativeDerivedRoughness) ||
+        entry.flags > (BitmapMetalness | NativeTypedRoughness | NativeDerivedRoughness) ||
         ((entry.flags & NativeDerivedRoughness) &&
             (role != "response" || entry.encoding != "linear-rmaod" ||
-                (entry.flags & TypedRoughnessFloor))) ||
+                (entry.flags & NativeTypedRoughness))) ||
         (!entry.path.empty() &&
             (!ValidPackageImagePath(entry.path) || !entry.width || !entry.height ||
                 !paths.insert(entry.path).second))) return false;
@@ -238,7 +238,7 @@ void LoadMaterialMaps() {
             entry.height == (source ? source->height : 1) &&
             (albedo || (recipe.typed ?
                 (entry.flags & BitmapMetalness) && !(entry.flags & NativeDerivedRoughness) :
-                !(entry.flags & TypedRoughnessFloor)))) {
+                !(entry.flags & NativeTypedRoughness)))) {
           const auto path = entry.encoding == "v1" ?
               entry.path + (recipe.displacement ? "_rmaod.png" : "_rmao.png") : entry.path;
           const uint32_t size = 4u * entry.width * entry.height;
@@ -312,7 +312,7 @@ void RefreshMaterialRow(const std::string &name) {
     row[1] = uint32_t(edit.tint[0]) | (uint32_t(edit.tint[1]) << 8) | (uint32_t(edit.tint[2]) << 16);
     row[2] = uint32_t(edit.strength) | (uint32_t(edit.mode) << 16);
   }
-  row[3] = selection.priority;
+  row[3] = selection.priority | (uint32_t(edit.cutoutShadow) << 3);
   for (int role = 0; role < 2; ++role) {
     if (const auto *map = ActivePackageMap(key, role, selection)) {
       const int word = 4 + role * 4;
@@ -344,6 +344,7 @@ void WriteMaterialRows(nvrhi::ICommandList *cmd, nvrhi::IBuffer *buffer, uint64_
   for (const auto &[key, row] : materialRows) {
     if (row.words[0] || row.words[4]) active |= 1;
     if (row.words[2] || row.words[8]) active |= 2;
+    if (row.words[3] & (3u << 3)) active |= 4;
     if (row.revision > since) cmd->writeBuffer(buffer, row.words.data(), sizeof(row.words),
         gpu::MaterialEditRowStart + uint64_t(key) * gpu::MaterialEditRowBytes);
   }
@@ -567,7 +568,7 @@ std::string ExportMaterialPackage(MaterialEditorState &editor) {
   } else {
     map.rgba = DecodeMapSource(recipe.source.get());
     if (recipe.typed) {
-      map.flags = BitmapMetalness | TypedRoughnessFloor;
+      map.flags = BitmapMetalness | NativeTypedRoughness;
       if (!recipe.displacement)
         for (size_t i = 3; i < map.rgba.size(); i += 4) map.rgba[i] = 255;
     } else {
@@ -584,7 +585,7 @@ std::string ExportMaterialPackage(MaterialEditorState &editor) {
     if (applyRough) map.rgba[i] = MaterialByte(sliders.roughness);
     if (applyMetal) map.rgba[i+1] = MaterialByte(sliders.metalness);
   }
-  if (applyRough) map.flags &= ~(TypedRoughnessFloor | NativeDerivedRoughness);
+  if (applyRough) map.flags &= ~(NativeTypedRoughness | NativeDerivedRoughness);
   if (applyMetal) map.flags |= BitmapMetalness;
   const bool nativeRoughness = (map.flags & NativeDerivedRoughness) != 0;
 

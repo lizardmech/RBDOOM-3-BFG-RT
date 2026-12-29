@@ -9,12 +9,22 @@ import tempfile
 
 TEST = r"""
 import upt05_material_openpbr;
+import upt_material_response;
 RWStructuredBuffer<float4> results;
 
 bool checkGloss(float roughness, float metalness)
 {
     const float3 n = float3(0, 0, 1);
+    // Drive the same material response used at camera and continuation hits.
+    float3 base = float3(0.5f), spec;
+    float authored;
+    UptApplyRmao(float2(roughness, metalness), base, spec, authored);
     const float f0 = lerp(0.04f, 0.5f, metalness);
+    if (authored != roughness || any(abs(spec - f0) > 1.e-6f) ||
+        any(abs(base - 0.5f * (1.0f - metalness)) > 1.e-6f)) return false;
+    // Zero qualifies for the separate mirror route before GGX regularization.
+    // Check the finite-lobe fallback below as well.
+    roughness = authored;
     const float alpha = max(roughness * roughness, 0.001f);
     const float a2 = alpha * alpha;
     const float peak = Upt05OpenPbrEvaluateGgx(float3(f0), roughness, n, n, n).x;
@@ -66,6 +76,19 @@ bool checkGloss(float roughness, float metalness)
 void checkGgx()
 {
     const float2 material = results[0].xy;
+    results[0] = float4(0);
+    // Expected perceptual roughness from the editor's legacy conversion.
+    // Clipping doubled brightness breaks the last two probes.
+    float3 spec;
+    float r;
+    UptLegacyPBRFromSpecmap(float3(0.25f), spec, r);
+    if (abs(r - 0.47235607f) > 1.e-5f) return;
+    UptLegacyPBRFromSpecmap(float3(0.5f), spec, r);
+    if (abs(r - 0.35872987f) > 1.e-5f) return;
+    UptLegacyPBRFromSpecmap(float3(0.75f), spec, r);
+    if (abs(r - 0.31736170f) > 1.e-5f) return;
+    UptLegacyPBRFromSpecmap(float3(1.0f), spec, r);
+    if (abs(r - 0.29976393f) > 1.e-5f || any(abs(spec - 1.0f) > 1.e-5f)) return;
     if (checkGloss(material.x, material.y)) results[0].w = 1;
 }
 """
@@ -79,18 +102,19 @@ def main():
         source.write_text(TEST, encoding="utf-8")
         output = source.with_suffix(".dll")
         subprocess.run([str(compiler), str(source), "-target", "shader-sharedlib",
-                        "-entry", "checkGgx", "-I", str(shader), "-o", str(output)], check=True)
+                        "-entry", "checkGgx", "-I", str(shader),
+                        "-I", str(shader.parent / "slang_upt_primary"), "-o", str(output)], check=True)
         library = ctypes.CDLL(str(output))
         result = (ctypes.c_float * 4)()
         args = (ctypes.c_size_t * 2)(ctypes.addressof(result), 1)
         errors = 0
         try:
-            for r in (.2, .1, .05, .02, .6, 1):
+            for r in (0, .001, .02, .04, .05, .1, .2, .3, .6, 1):
                 for m in (0, .2, 1):
                     result[:] = (r, m, 0, 0)
                     library.checkGgx_Thread((ctypes.c_uint32 * 6)(), None, ctypes.byref(args))
                     peak, spot, energy, ok = result
-                    print(f"r {r:.2f} m {m:.1f} peak {peak:.5f} disk {spot:.6f} white {energy:.6f} {bool(ok)}")
+                    print(f"r {r:.3f} m {m:.1f} peak {peak:.5f} disk {spot:.6f} white {energy:.6f} {bool(ok)}")
                     errors += ok != 1
         finally:
             FreeLibrary(library._handle)

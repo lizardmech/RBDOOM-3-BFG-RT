@@ -3,6 +3,7 @@
 #include "SpectrumWriting.h"
 #include "NativeWriterPublication120.h"
 #include "NativeAdmission.h"
+#include "PtPanel.h"
 #include "NativeChangeJournal.h"
 class idRenderWorldLocal;
 class idRenderEntityLocal;
@@ -47,6 +48,8 @@ struct NativeGameLightSet {
 // inferred from a pointer, name or matching slot alone; disabled without an
 // attached clean world.
 void NativeGameLightPresented(const idLight &);
+void NativeEffectLightCreated(int slot, const char *role, const char *definition);
+void NativeWeaponGlowCreated(int slot, const idDeclEntityDef *definition, const char *part);
 void NativeWeaponLightsPresented(const idWeapon &);
 void NativeWeaponGuiLightPresented(const idWeapon &);
 void NativeWeaponCasingLaunched(idWeapon &, idDebris &, const idDeclEntityDef *);
@@ -70,6 +73,11 @@ struct UnifiedSkinnedFrameUpdate;
 class SparseRigidEntityTable;
 class RigidModelCache;
 struct CompiledLightFrame {
+  uint64_t fixtureRevision = 0, dynamicLightRevision = 0;
+  std::vector<fixture::PanelRequest> fixturePanels;
+  uint32_t previewPanel = UINT32_MAX, previewRow = UINT32_MAX;
+  size_t previewArtwork = 0;
+  bool previewMuted = false;
   WeaponGuiLight weaponGuiLight;
   std::vector<SpectrumLight> spectrum;
   std::vector<gpu::Uint4> effectCardRows;
@@ -85,7 +93,8 @@ AdmissionError PreflightNativeSphere(RootStamp, const idRenderLightLocal &,
 AdmissionError EvaluateNativeSphere(RootStamp, const idRenderWorldLocal &, const idRenderLightLocal &,
     InstanceHandle, uint64_t revision, const NativeGameLightOwner *, const renderView_s &,
     const NativeAdmissionLimits &, const NativePortalDomain *, NativeSphereLight &,
-    std::vector<float> &evaluated, std::array<float, 3> *nativeRgb = nullptr);
+    std::vector<float> &evaluated, std::array<float, 3> *nativeRgb = nullptr,
+    std::array<float, 3> *fixedRadiance = nullptr);
 AdmissionError CaptureCompiledLights(idRenderWorldLocal &, const renderView_s &,
     const NativeAdmissionLimits &, const NativePortalRequest &, uint64_t adjacency,
     std::shared_ptr<const CompiledLightFrame> &, const idWeapon *viewWeapon = nullptr,

@@ -349,6 +349,7 @@ unarchives object from save game file
 */
 void idLight::Restore( idRestoreGame* savefile )
 {
+	restoredFromSave = true;
 	bool hadPrelightModel;
 
 	savefile->ReadRenderLight( renderLight );

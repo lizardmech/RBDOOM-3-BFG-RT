@@ -48,7 +48,7 @@ float RcpAnalyticHintOwnScore(uint2 pixel, Upt04UnifiedLightRecord light)
     // own integrated reflected light. It contains no discrete-selection/RIS
     // normalization, other-light mass, BSDF-hit estimate or reused GI.
     // It adds no visibility query and is NOT the sampler or its PDF contract.
-    Upt04LocalLightSample sample=Upt04SampleAnalyticSphere(light,
+    Upt04LocalLightSample sample=Upt04SampleAnalyticLight(light,
         primary.worldPositionAndViewDepth.xyz,float2(0.5f));
     if(sample.status!=kUpt04SampleValidPositive || !(sample.solidAnglePdf>0.0f)) return 0.0f;
     Upt04MaterialEvaluation material=Upt04EvaluatePrimaryDirectProbe(primary,

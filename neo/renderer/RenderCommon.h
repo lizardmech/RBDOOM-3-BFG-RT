@@ -202,6 +202,9 @@ public:
 	bool cleanWeaponLightPresented = false; // Classification, not a current certificate.
 	uint64_t cleanWeaponGuiLightIncarnation = 0;
 	int cleanWeaponGuiLightOwner = -1, cleanWeaponGuiLightSpawn = -1;
+	// Definition copied on native effect creation. FreeLightDef destroys
+	// this label along with its light, including on a flight/impact switch.
+	idStr cleanEffectKey;
 
 	int						areaNum;				// if not -1, we may be able to cull all the light's
 	// interactions if !viewDef->connectedAreas[areaNum]

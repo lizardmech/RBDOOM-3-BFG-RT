@@ -2271,13 +2271,7 @@ bool idFileSystemLocal::RenameFile( const char* relativePath, const char* newNam
 	idStr newOSPath = BuildOSPath( path, gameFolder, newName );
 	if( !inventory_paths::Write( oldOSPath ) || !inventory_paths::Write( newOSPath ) ) return false;
 	// The PT editor commits complete profile indexes through a checked sibling rename.
-	const std::string indexTempPrefix = std::string( newName ) + ".tmp-";
-	const bool replace = replacePtIndex && !strcmp( basePath, "fs_savepath" ) &&
-		( !strcmp( newName, "pt/materials/edits.txt" ) ||
-		  !strcmp( newName, "pt/materials/packages.txt" ) ) &&
-		std::string( relativePath ).compare( 0, indexTempPrefix.size(), indexTempPrefix ) == 0 &&
-		strspn( relativePath + indexTempPrefix.size(), "0123456789-" ) ==
-			strlen( relativePath + indexTempPrefix.size() );
+	const bool replace = replacePtIndex && inventory_paths::PtIndexRename( basePath, relativePath, newName );
 	if( replacePtIndex && !replace ) return false;
 	if( inventory_paths::Enabled() && !replace && std::filesystem::exists( std::filesystem::path( newOSPath.c_str() ) ) ) return false;
 

@@ -1422,14 +1422,24 @@ float3 RcpGlassDirectAtHit(float3 position, float3 geometricNormal,
         if (id >= gUpt04Control.currentLightCount) continue;
         const Upt04UnifiedLightRecord light = Upt04LoadCurrentLightRecord(id);
         if (light.type != kUpt04LightDoomAnalytic || light.uvOrDoomParams.z < 0.0) continue;
-        const float3 toLight = light.positionAndRadius.xyz - position;
-        const float d2 = dot(toLight, toLight);
-        const float radius2 = light.positionAndRadius.w * light.positionAndRadius.w;
-        const float range2 = light.uvOrDoomParams.x * light.uvOrDoomParams.x;
-        if (!(d2 > radius2 + 1e-6 && d2 < range2)) continue;
-        const float fade = saturate(1.0 - d2 / range2);
-        const float rank = light.radianceAndLuminance.w * (radius2 / d2) *
-            fade * fade * saturate(dot(material.normal, toLight * rsqrt(d2)));
+        float rank;
+        if (Upt04IsRectangle(light) || Upt04IsProjector(light)) {
+            const Upt04LocalLightSample probe = Upt04SampleAnalyticLight(light, position, float2(0.5));
+            if (probe.status != kUpt04SampleValidPositive) continue;
+            // Compare against the stock far-field sphere score (solid angle / pi).
+            rank = dot(probe.radiance, float3(0.2126f,0.7152f,0.0722f))
+                * saturate(dot(material.normal, probe.direction))
+                * (0.31830988618f / probe.solidAnglePdf);
+        } else {
+            const float3 toLight = light.positionAndRadius.xyz - position;
+            const float d2 = dot(toLight, toLight);
+            const float radius2 = light.positionAndRadius.w * light.positionAndRadius.w;
+            const float range2 = light.uvOrDoomParams.x * light.uvOrDoomParams.x;
+            if (!(d2 > radius2 + 1e-6 && d2 < range2)) continue;
+            const float fade = saturate(1.0 - d2 / range2);
+            rank = light.radianceAndLuminance.w * (radius2 / d2) *
+                fade * fade * saturate(dot(material.normal, toLight * rsqrt(d2)));
+        }
         if (rank > score.x || (rank > 0.0 && rank == score.x && id < best.x)) {
             best.y = best.x;
             score.y = score.x;
@@ -1446,13 +1456,15 @@ float3 RcpGlassDirectAtHit(float3 position, float3 geometricNormal,
     for (uint i = 0u; i < 2u; ++i) {
         if (best[i] == kUpt04InvalidLightIndex) break;
         const Upt04UnifiedLightRecord light = Upt04LoadCurrentLightRecord(best[i]);
-        // The cone centre is deterministic and provides a single stable
-        // direction for a bounded, deliberately approximate integral.
-        const Upt04LocalLightSample sample = Upt04SampleAnalyticSphere(light, position, float2(0.0));
+        // Deterministic cone centre or clipped aperture midpoint. This
+        // bounded two-light glass approximation is not the path RIS sampler.
+        const bool rectangle = Upt04IsRectangle(light);
+        const Upt04LocalLightSample sample = Upt04SampleAnalyticLight(light, position,
+            rectangle ? float2(0.5) : float2(0.0));
         if (sample.status != kUpt04SampleValidPositive) continue;
         const float3 delta = light.positionAndRadius.xyz - position;
         const float range = light.uvOrDoomParams.x;
-        const float fade = saturate(1.0 - dot(delta, delta) / (range * range));
+        const float fade = (rectangle || Upt04IsProjector(light)) ? 1.0f : saturate(1.0 - dot(delta, delta) / (range * range));
         const Upt04MaterialEvaluation value = Upt04EvaluatePreparedDirectProbe(
             material, sample.direction, sample.radiance);
         if (value.valid == 0u || !any(value.weightedContribution > 0.0)) continue;

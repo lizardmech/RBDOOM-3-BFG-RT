@@ -107,7 +107,7 @@ public Upt04EvaluatedLocalLight Upt04EvaluateSelectedLocalLight<
 {
     Upt04EvaluatedLocalLight result = (Upt04EvaluatedLocalLight)0;
     result.storedSampleCoordinates = selection.sampleCoordinates;
-    if (!Upt04SelectionMatchesRecord(selection, light))
+    if ((light.flags & kUpt04PanelArtwork) != 0u || !Upt04SelectionMatchesRecord(selection, light))
         return result;
 
 #if UPT04_STATIC_ANALYTIC_INDIRECT_ONLY
@@ -119,7 +119,7 @@ public Upt04EvaluatedLocalLight Upt04EvaluateSelectedLocalLight<
         return result;
     if (!Upt04AnalyticLightCurrentPortalEligible(light, policyFlags))
         return result;
-    result.sample = Upt04SampleAnalyticSphere(
+    result.sample = Upt04SampleAnalyticLight(
         light,
         receiverPosition,
         selection.sampleCoordinates);
@@ -128,7 +128,7 @@ public Upt04EvaluatedLocalLight Upt04EvaluateSelectedLocalLight<
         return result;
     if (!Upt04AnalyticLightCurrentPortalEligible(light, policyFlags))
         return result;
-    result.sample = Upt04SampleAnalyticSphere(
+    result.sample = Upt04SampleAnalyticLight(
         light,
         receiverPosition,
         selection.sampleCoordinates);
@@ -144,7 +144,7 @@ public Upt04EvaluatedLocalLight Upt04EvaluateSelectedLocalLight<
     }
     if (!Upt04AnalyticLightCurrentPortalEligible(light, policyFlags))
         return result;
-    result.sample = Upt04SampleAnalyticSphere(
+    result.sample = Upt04SampleAnalyticLight(
         light,
         receiverPosition,
         selection.sampleCoordinates);
@@ -226,7 +226,7 @@ public Upt04EvaluatedLocalLight Upt04EvaluateSelectedLocalLight<
     {
         if (!Upt04AnalyticLightCurrentPortalEligible(light, policyFlags))
             return result;
-        result.sample = Upt04SampleAnalyticSphere(
+        result.sample = Upt04SampleAnalyticLight(
             light,
             receiverPosition,
             selection.sampleCoordinates);

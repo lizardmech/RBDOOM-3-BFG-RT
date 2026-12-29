@@ -837,6 +837,12 @@ static void	R_DuplicateMirroredVertexes( srfTriangles_t* tri )
 		return;
 	}
 
+	// The original indices may fit while newly created mirror indices wrap.
+	if( sizeof( triIndex_t ) == 2 && totalVerts > 65536 )
+	{
+		common->Error( "Surface has %d vertices after mirrored UV splits (%d original). Split the mesh before export.", totalVerts, tri->numVerts );
+	}
+
 	// now create the new list
 	R_AllocStaticTriSurfMirroredVerts( tri, tri->numMirroredVerts );
 	R_ResizeStaticTriSurfVerts( tri, totalVerts );

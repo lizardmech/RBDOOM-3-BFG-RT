@@ -88,7 +88,9 @@ removing diagnostic code. See [third-party notices](../THIRD_PARTY_NOTICES.md).
 - **Responsibilities:**
   - Seeded from `world.entityDefs[]` and tracked incrementally via `UpdateEntityDef` / `FreeEntityDef` (covers NPCs, zombies, monsters, swinging MD5 chains/lamps, articulated figures, doors, first-person viewmodel hands/weapons).
   - Deduplicates immutable bind-pose vertex/index buffers by `(idRenderModelMD5*, SourceKey)` and material variants by `(model, skin, customShader)`.
-  - Per-frame GPU compute skinning (`md5-skinning.spv`) writes compacted deformed vertices into flight-ring output pools (`maxOutputVertices = 393,216`, `maxSlots = 256`) and builds/refits per-slot BLASes in model space, evaluating live per-entity emissive tints (`emitterTint`) consistently across primary and secondary hits.
+  - `SkinnedTriangleTables.h` assigns one dense metadata range per distinct immutable material variant. Actors share its primary facts, hit routing and traversal policy while retaining independent poses, history, BLAS instances and visibility. The shader sees the stored row count. The active triangle limit counts every instance.
+  - Each GPU flight reuses unchanged table ranges only after a successful submission. A different owner, offset or count requires fresh writes. Reordering can move ranges. A failed recording or submission leaves the affected flight without a reuse certificate.
+  - Per-frame GPU compute skinning (`md5-skinning.spv`) writes compacted deformed vertices into flight-ring output pools (default `maxOutputVertices = 393,216`, `maxSlots = 256`) and builds/refits per-slot BLASes in world space, evaluating live per-entity emissive tints (`emitterTint`) consistently across primary and secondary hits.
 
 ### Unified Analytic World Lights (`CaptureCompiledLights` + `EvaluateNativeSphere`)
 - **Files:** `neo/renderer/clean/NativeGameLight.cpp`, `neo/renderer/clean/NativeWorldAdmission.cpp`, `neo/renderer/clean/NativePortal.cpp`, `neo/renderer/clean/NativeLights.h`
@@ -98,6 +100,125 @@ removing diagnostic code. See [third-party notices](../THIRD_PARTY_NOTICES.md).
   - Admits projected/spot lights (`!p.pointLight`) using frustum/target radius and relaxes the `NativePortal` bounds sanity limit to `1e6f` so large outdoor Doom 3 lights (e.g., `game/mars_city1`) work cleanly.
 
 ---
+
+### PT light fixtures
+
+An optional immutable per-map profile binds an exact authored name to a live light
+owner after native register evaluation. Preview additionally pins the spawn identity.
+Stock has no profile row. A disabled entry retains any saved shape but zeros
+only the named analytic row before active indexing. Pairing and companion
+muting are inactive while disabled. Sphere edits retain the current evaluated
+source centre and scale radiance by intensity times the squared ratio of
+stock to edited emitter radius. The global lighting controls and current
+animation still apply. A changed fixture revision invalidates history.
+
+The rectangle replaces that analytic row, preserving the native portal domain and
+scripted RGB. New edits scale the single native RGB evaluation before the stock
+sphere's radius multiplier, using the shared reference emitter area divided by
+aperture area. Old profiles without the fixed tag retain sphere power. Native
+influence radius still participates in sampling priority. The optional mute saves the linked light's authored
+name on the replacement. Each capture checks the current sound link and both
+owners before clearing the matched stock row. It updates the eligible count
+and weapon dense index before packing. No saved handles or emitter pointers
+cross loads. A missing link leaves the stock companion active. The profile
+rejects conflicting overrides. Only confirmed mutes can be saved.
+
+Array capture expands one native evaluation in the aperture's U/V frame.
+Cell (0,0) keeps the native identity. Additional cells use bit 30 and
+a six-bit (Y,X) suffix below the source slot, preserving the original
+generation. They follow the sorted native prefix, before effect lights.
+Native rows have priority. Overflow retains the whole stock source.
+Grids inherit the owner's portal and influence policy. An array's
+clipping overlay checks each cell once per selected edit revision.
+
+The selected aperture requests a joined, read-only intersection check
+against nearby static model triangles. The check uses borrowed surface
+views, without instantiating dynamic models or exposing writable aliases.
+Nine inset probes check solid BSP space. A short forward search compares
+the nearest triangle winding at each sample to distinguish a surface the
+aperture crossed from a separate obstruction facing it.
+The editor reports accepted rectangle output only from a complete submission
+matching its current preview revision.
+The 112-byte analytic record carries planar bit 23, disc bit 21, outward normal,
+area, width and twist in the two mesh-index words and recess in the second Doom
+parameter. The radius is an area-equivalent ranking hint. The unsupported compact
+format fails closed. A changed profile or pairing invalidates history against the
+accepted predecessor. Replay also checks shape, endpoint and receiver support.
+
+For discs the projected back opening has radius tR and is shifted in the
+front plane. A contained projection uses concentric disc sampling. Partial
+overlap uses two circular segments divided by their common chord. Choose
+a segment by area, invert its area CDF with 18 bisections, then sample
+the perpendicular chord. Replay checks both circles and uses the same
+inverse overlap area. Beam recovery uses the coaxial disc view factor
+for automatic fields and circular overlap versus ray angle for manual fields.
+
+For automatic field width, compress the two outward ray slopes by 1/sqrt(g).
+Writing mu = cos(theta), the directional radiance multiplier is
+`g / (1 + (g-1)*(1-mu^2))^2`. Its cosine-weighted hemispheric integral
+is pi for all g. Solve the half-intensity condition at half the requested
+full angle using intensity proportional to mu times radiance. Compressing
+slopes is equivalent to dividing aperture separation by sqrt(g) in the
+aligned-rectangle diffuse view factor F. Recovery fraction e adds back
+e*(1-F) of the input using a single gain across all surviving rays, rounded
+down and limited to 64x. This is a fixture output model. It adds no rays,
+mirror geometry, IES data or per-receiver compensation.
+
+For manual field width, interpolate relative intensity in cosine space.
+Two monotone cubics join the on-axis peak, 50% beam and 10% field knots.
+A rational tail matches the slope at the field knot and tends to zero
+intensity at grazing. Integrate intensity analytically to normalize power.
+For a recess, integrate the azimuth-averaged aperture overlap against that
+intensity by bounded quadrature at profile load or preview publication.
+The per-frame capture reads the resulting packed word.
+
+In automatic mode, bits 17-30 of padding0 carry (g-1)*512 and bits 3-16
+carry (recovery gain-1)*256. The 15-degree minimum leaves bit 31 clear.
+Manual mode sets bit 31. Bits 23-30 and 14-22 hold full beam and field
+widths in half-degree steps. Bits 3-13 hold floor(32 + 160*log2(gain))
+including normalization and recovery, rounded down by less than 0.44%.
+Bits 0-2 keep their original history meaning.
+Zero upper bits preserve the diffuse emitter. The proposal still samples
+the entire clipped area. Apply beam gain to emitted radiance once per
+direction, including on reconnection and glass probes. The portal domain,
+light selection weights and proposal density stay unchanged. A beam
+edit rejects incompatible history. Artwork visible in an ideal mirror
+keeps its original material. The beam modifies analytic illumination.
+
+Sampling follows the RTXDI uniform rectangle and area-to-solid-angle convention,
+with fixture-local axes as in Remix. For receiver height h and virtual depth d the
+projection scale is t = h/(h+d). Intersect the projected equal-size rear box with
+the front aperture. The projected area is t² times the visible rear area. Sample
+uniformly there and convert to solid angle with distance² / cosine at the front
+endpoint. This also gives the rear-plane density along the same ray. Reject empty,
+back-facing and degenerate supports. Visibility ends at the aperture. Existing
+discrete light-selection weights remain in the estimator. Analytic sources are
+NEE-only with no competing BSDF intersection. Glass highlights use a center probe.
+
+Explicit pairing resolves against the admitted area and rigid triangle prefix
+after capacity decisions. Only complementary triangles of the same owner and
+surface qualify. Changes in topology, aperture or relevant rigid motion refresh
+the match. Ambiguity restores the native analytic value before remapping. Bit 22
+retains the triangle lookup and proposal probabilities, with a zero contribution
+from paired triangle draws and continuous secondary emission. This can waste
+proposals. The real primary artwork and singular mirror hits remain visible.
+The renderer adds no geometry. Paired preview confirmation waits for an accepted
+submission. Raster, projected card interactions and the native map remain separate.
+
+CPU checks include the CTest target `renderer_clean_rect_fixture`, the independent
+ray oracle in tools/pt-baseline/RectFixtureProjectionTest.py and the actual Slang
+module control below. From a Visual Studio developer shell at the repository root
+with the Vulkan SDK on PATH and the private build directory already created, run
+
+~~~powershell
+$shaders = "neo/renderer/clean/shaders/retained/neo/shaders"
+slangc neo/renderer/clean/tests/RectFixtureSampling.slang `
+    -I "$shaders/slang_upt03" -I "$shaders/slang_upt04" `
+    -I "$shaders/slang_upt05" -I "$shaders/slang_upt_primary" `
+    -target cpp -stage compute -entry testSampling -o build/RectFixtureSampling.generated.h
+cl /nologo /EHsc /std:c++17 /O2 /Ibuild /Fo:build/RectFixtureSamplingTest.obj /Fe:build/RectFixtureSamplingTest.exe tools/pt-baseline/RectFixtureSamplingTest.cpp
+.\build\RectFixtureSamplingTest.exe
+~~~
 
 ## 3. Memory Management & Verified Footprint
 

@@ -36,6 +36,7 @@ If you have questions concerning this license or the applicable additional terms
 
 #include <idlib/Dict.h>
 #include "../../edit_public.h"
+#include "../../../renderer/clean/PtFixture.h"
 
 #include "../imgui/BFGimgui.h"
 #include "../imgui/ImGuizmo.h"
@@ -91,6 +92,7 @@ class LightEditor
 {
 private:
 	bool				isShown;
+	bool				ptFinder = false;
 
 	idStr				title;
 	idStr				entityName;
@@ -101,6 +103,17 @@ private:
 	LightInfo			curNotMoving;
 
 	idEntity*			lightEntity;
+
+	renderer_clean::PtFixtureEdit ptEdit;
+	bool				ptAvailable = false;
+	bool				ptEditing = false;
+	bool				ptRotate = false;
+	bool				ptLocal = false;
+	bool				ptPreview = false;
+	const char*			ptStatus = nullptr;
+
+	void				DrawPtFixture();
+	void				LeavePtFixture();
 
 	idList<idStr>		textureNames;
 	int					currentTextureIndex;
@@ -154,10 +167,9 @@ public:
 	static LightEditor&	Instance();
 	static void			ReInit( const idDict* dict, idEntity* light );
 
-	inline void			ShowIt( bool show )
-	{
-		isShown = show;
-	}
+	void				ShowIt( bool show );
+	void				ShowFinder( bool show );
+	void				DrawFinder();
 
 	inline bool			IsShown() const
 	{

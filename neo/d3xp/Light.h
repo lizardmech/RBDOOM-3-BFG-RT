@@ -132,6 +132,7 @@ public:
 	// Read-only current state for serial clean-renderer owner capture. RGB from
 	// GetColor already includes this level; never multiply by it again.
 	int GetCurrentLightLevel() const { return currentLevel; }
+	bool RestoredFromSave() const { return restoredFromSave; }
 
 	virtual void	ShowEditingDialog();
 
@@ -159,6 +160,7 @@ private:
 	idStr			brokenModel;
 	int				levels;
 	int				currentLevel;
+	bool			restoredFromSave = false; // runtime provenance, never serialized
 	idVec3			baseColor;
 
 	// Colors used for client-side interpolation.

@@ -5,6 +5,7 @@ import upt_scene_contract;
 #if UPT_COMPILED_DECALS
 import upt_material_override;
 #endif
+import upt_material_response;
 import upt_primary_geometry;
 import upt_primary_texture;
 public struct UptPrimaryMaterialControls {
@@ -234,11 +235,7 @@ public void UptPrimaryApplyMaterialClassifierBsdfInternal(
         material.specularTextureIndex != 0xffffffffu;
     if (canUseSpecularTexel && UptPrimaryMatClassRoute(material) == RT_MATCLASS_ROUTE_REAL_PBR_RMAO)
     {
-        const float rmaoRoughness = max(0.05, saturate(specularTexel.r));
-        const float rmaoMetallic = saturate(specularTexel.g);
-        roughness = rmaoRoughness;
-        specularF0 = lerp(float3(0.04, 0.04, 0.04), saturate(albedo), rmaoMetallic);
-        albedo *= 1.0 - rmaoMetallic;
+        UptApplyRmao(specularTexel.rg, albedo, specularF0, roughness);
         return;
     }
 
@@ -282,36 +279,6 @@ public void UptPrimaryApplyMaterialClassifierBsdf(UptSceneResponse material, ino
     UptPrimaryApplyMaterialClassifierBsdfInternal(material, albedo, float3(0.0, 0.0, 0.0), false, specularF0, roughness);
 }
 
-
-
-public float UptPrimaryLinear1(float c)
-{
-    return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
-}
-public float3 UptPrimaryLinear3(float3 c)
-{
-    return float3(UptPrimaryLinear1(c.r), UptPrimaryLinear1(c.g), UptPrimaryLinear1(c.b));
-}
-public void UptPrimaryPBRFromSpecmap(float3 specMap, out float3 F0, out float roughness)
-{
-    const float specLum = dot(float3(0.2125, 0.7154, 0.0721), specMap);
-    F0 = float3(0.04, 0.04, 0.04);
-    const float contrastMid = 0.214;
-    const float contrastAmount = 2.0;
-    float contrast = saturate((specLum - contrastMid) / (1.0 - contrastMid));
-    contrast += saturate(specLum / contrastMid) - 1.0;
-    contrast = exp2(contrastAmount * contrast);
-    F0 *= contrast;
-    const float linearBrightness = UptPrimaryLinear1(2.0 * specLum);
-    const float specPow = max(0.0, ((8.0 * linearBrightness) / max(F0.y, 1.0e-4)) - 2.0);
-    F0 *= min(1.0, linearBrightness / max(F0.y * 0.25, 1.0e-4));
-    roughness = sqrt(2.0 / (specPow + 2.0));
-    const float glossiness = saturate(1.0 - roughness);
-    const float metallic = step(0.7, glossiness);
-    const float3 glossColor = UptPrimaryLinear3(specMap.rgb);
-    F0 = lerp(F0, glossColor, metallic);
-    roughness = sqrt(roughness);
-}
 public bool UptPrimaryMaterialUsesUnlitColorFallback(UptSceneResponse material, uint surfaceClass, uint translucentSubtype)
 {
     if (surfaceClass != RT_SMOKE_SURFACE_CLASS_TRANSLUCENT)
@@ -537,13 +504,23 @@ public UptPrimaryMaterial UptPrimaryBuildMaterial(UptPrimaryMaterialControls con
     albedo.rgb = UptEditBaseColor(smokeMaterial.classification0 >> 16u,
         smokeMaterial.flags, payload.texCoord, albedo.rgb, baseColorOverridden);
 #endif
-    float3 materialAlbedo = albedo.rgb;
+    const bool nativeRmao = smokeMaterial.specularTextureIndex != 0xffffffffu &&
+        UptPrimaryMatClassRoute(smokeMaterial) == RT_MATCLASS_ROUTE_REAL_PBR_RMAO;
+    const bool encodedArtwork = smokeMaterial.diffuseTextureIndex != 0xffffffffu &&
+        (smokeMaterial.flags & (RT_SMOKE_MATERIAL_FORCE_DEBUG_ALBEDO | kUptMaterialAdditiveArtwork)) == 0u;
+    // Legacy flow and iris effects already include a shader-controlled tint.
+    const bool regularDiffuse = payload.surfaceClass <= RT_SMOKE_SURFACE_CLASS_SKINNED_DEFORMED &&
+        !UptOpaqueFlow(smokeMaterial.flags) &&
+        !(payload.surfaceClass == RT_SMOKE_SURFACE_CLASS_SKINNED_DEFORMED &&
+            (smokeMaterial.flags & RT_SMOKE_MATERIAL_ALPHA_FROM_DIFFUSE_DARK_KEY) != 0u);
+    const float3 bsdfBase = UptBsdfBaseColor(albedo.rgb, encodedArtwork && (nativeRmao || regularDiffuse));
+    float3 materialAlbedo = bsdfBase;
     const float3 specularColor = UptPrimarySampleDirectSpecular(control, smokeMaterial, specularUv);
     float3 specularF0 = specularColor;
     float roughness = 1.0;
     if (UptPrimaryToyFakePBRSpecularEnabled(control))
     {
-        UptPrimaryPBRFromSpecmap(saturate(specularColor), specularF0, roughness);
+        UptLegacyPBRFromSpecmap(saturate(specularColor), specularF0, roughness);
     }
     UptPrimaryApplyMaterialClassifierBsdfWithSpecularTexel(smokeMaterial, materialAlbedo, saturate(specularColor), specularF0, roughness);
     const bool fullMetalOverride = UptPrimaryMaterialHasFullMetalOverride(smokeMaterial);
@@ -558,7 +535,7 @@ public UptPrimaryMaterial UptPrimaryBuildMaterial(UptPrimaryMaterialControls con
     }
 #if UPT_COMPILED_DECALS
     UptApplyMaterialOverride(smokeMaterial.classification0 >> 16u, smokeMaterial.flags,
-        specularUv, albedo.rgb,
+        specularUv, bsdfBase,
         materialAlbedo, specularF0, roughness);
 #endif
     const bool activeEmissiveStage = (payload.triangleClassAndFlags & RT_SMOKE_TRIANGLE_EMISSIVE_STAGE_OFF) == 0u;

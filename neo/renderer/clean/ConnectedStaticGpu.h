@@ -354,6 +354,8 @@ struct GpuFrameInfo {
   uint32_t skinChildren=0,skinVertices=0,skinPreviousChildren=0,skinChangedPoses=0,skinBuilds=0,skinUpdates=0,skinReleased=0;
   uint64_t skinDispatchVertices=0,skinDispatchGroups=0;
   bool skinBootRecorded=false;
+  uint64_t skinMetadataUploadBytes=0;
+  uint32_t skinActiveTriangles=0,skinMetadataTriangles=0;
   uint64_t skinSourceUploadBytes=0,skinOutputInitBytes=0,skinPoseUploadBytes=0,skinGpuBytes=0,skinOutputHandle=0;
   uint64_t skinBindHandle=0,skinIndexHandle=0;
   uint32_t skinBindVertices=0,skinBindIndices=0,skinAppendedSources=0;

@@ -3,6 +3,12 @@ import upt04_binary16;
 public static const uint kUpt04LightInvalid = 0u;
 public static const uint kUpt04LightEmissiveTriangle = 1u;
 public static const uint kUpt04LightDoomAnalytic = 2u;
+// Retain the lookup for art hits but never light a path twice.
+public static const uint kUpt04PanelArtwork = 1u << 22u;
+public static const uint kUpt04Projector = 1u << 20u;
+// Disc uses the same planar transport and history contract as rectangle.
+public static const uint kUpt04AnalyticDisc = 1u << 21u;
+public static const uint kUpt04AnalyticRectangle = 1u << 23u;
 public static const uint kUpt04LightCurrentSampleable = 1u << 24u;
 public static const uint kUpt04LightStableCacheable = 1u << 25u;
 public static const uint kUpt04LightUnstableDynamic = 1u << 26u;
@@ -34,6 +40,25 @@ public struct Upt04UnifiedLightRecord
     public uint previousIndex;
     public uint padding0;
 };
+
+// Native analytic-only payload. The source/identity tuple remains independent
+// of shape. The two otherwise unused triangle IDs carry width and roll bits,
+// normalAndArea.w = width * length, uvOrDoomParams.y = virtual recess depth.
+public bool Upt04IsProjector(Upt04UnifiedLightRecord light)
+{
+    return light.type == kUpt04LightDoomAnalytic && (light.flags & kUpt04Projector) != 0u;
+}
+
+public bool Upt04IsDisc(Upt04UnifiedLightRecord light)
+{
+    return light.type == kUpt04LightDoomAnalytic && (light.flags & kUpt04AnalyticDisc) != 0u;
+}
+
+public bool Upt04IsRectangle(Upt04UnifiedLightRecord light)
+{
+    return light.type == kUpt04LightDoomAnalytic
+        && (light.flags & kUpt04AnalyticRectangle) != 0u;
+}
 
 // UPT-only current-light sidecar. The manager-owned 112-byte record remains
 // authoritative. D0 needs no previous-frame link, sourcePdf, or unused Doom
@@ -140,6 +165,9 @@ public Upt04UnifiedLightRecord Upt04UnpackCompactLight(
     light.primitiveIndex = packed.identity.y;
     light.identityA = packed.identity.z;
     light.identityB = packed.identity.w;
+    // This optional legacy layout cannot encode aperture normal and depth.
+    // Never reinterpret a rectangle as a sphere when decoding a sidecar.
+    if (Upt04IsRectangle(light) || Upt04IsProjector(light)) light.type = kUpt04LightInvalid;
     // D0 uses sourceWeight only as a positive structural-admission bit. The
     // packer emits positive signed area only when that source field is valid.
     light.sourceWeight = light.type == kUpt04LightEmissiveTriangle ? 1.0f : 0.0f;
@@ -247,6 +275,31 @@ public bool Upt04UnifiedLightRecordStructurallyValid(Upt04UnifiedLightRecord rec
         return Upt04FinitePositive(record.normalAndArea.w)
             && dot(record.normalAndArea.xyz, record.normalAndArea.xyz) > 1.0e-8f
             && Upt04FinitePositive(record.sourceWeight);
+
+    if (Upt04IsProjector(record))
+    {
+        const float n2 = dot(record.normalAndArea.xyz, record.normalAndArea.xyz);
+        if (Upt04IsRectangle(record) || !Upt04FinitePositive(n2) || abs(n2-1.0f) > 1e-3f
+            || !Upt04FinitePositive(record.uvOrDoomParams.y)) return false;
+    }
+    if (Upt04IsDisc(record) && !Upt04IsRectangle(record)) return false;
+    if (Upt04IsRectangle(record))
+    {
+        const float n2 = dot(record.normalAndArea.xyz, record.normalAndArea.xyz);
+        if (!Upt04FinitePositive(n2) || abs(n2 - 1.0f) > 1.0e-3f
+            || !Upt04FinitePositive(record.normalAndArea.w)
+            || !Upt04FinitePositive(asfloat(record.instanceId))
+            || !isfinite(asfloat(record.primitiveIndex))
+            || ((record.padding0 >> 31u) == 0u && ((record.padding0 >> 3u) & 16383u) > 63u * 256u)
+            || !isfinite(record.uvOrDoomParams.y) || record.uvOrDoomParams.y < 0.0f)
+            return false;
+        if ((record.padding0 >> 31u) != 0u)
+        {
+            const uint b = (record.padding0 >> 23u) & 255u;
+            const uint f = (record.padding0 >> 14u) & 511u;
+            if (b < 30u || b > 240u || f < b + 2u || f > 340u) return false;
+        }
+    }
 
     return record.type == kUpt04LightDoomAnalytic
         && (record.flags & kUpt04LightCurrentSampleable) != 0u

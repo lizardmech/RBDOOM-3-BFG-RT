@@ -712,6 +712,11 @@ public:
 	void					StopHealthRecharge();
 
 	idStr					GetCurrentWeapon();
+	// Both flashlight carriers share the mounted beam preset. Only the
+	// actual inventory flashlight can route a weapon muzzle to that role.
+	static constexpr const char* MountedFlashlightDef() { return "weapon_flashlight_new"; }
+	bool					IsEquippedFlashlight( const idWeapon* candidate ) const;
+	bool					UsesClassicFlashlight() const;
 	int						GetCurrentWeaponSlot()
 	{
 		return currentWeapon;
@@ -927,7 +932,6 @@ private:
 	void					Weapon_NPC();
 	void					Weapon_GUI();
 	void					UpdateWeapon();
-	bool					UsesClassicFlashlight();
 	void					UpdateFlashlight();
 	void					FlashlightOn();
 	void					FlashlightOff();

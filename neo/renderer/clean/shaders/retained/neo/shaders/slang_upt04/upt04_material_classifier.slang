@@ -1,4 +1,5 @@
 import upt04_material_live_contract;
+import upt_material_response;
 
 public static const uint kUpt04MaterialOverrideZeroRoughness = 0x00000001u;
 public static const uint kUpt04MaterialClassifierDriveLegacySpec = 0x00000002u;
@@ -49,10 +50,7 @@ public void Upt04ApplyMaterialClassifier(
     const uint surfaceClass = Upt04MatClassSurfaceClass(material);
     if (hasSpecularTexel && route == kUpt04MatClassRouteRealPbrRmao)
     {
-        roughness = max(0.05f, saturate(specularTexel.x));
-        const float metallic = saturate(specularTexel.y);
-        specularF0 = lerp(float3(0.04f), saturate(baseColor), metallic);
-        baseColor *= 1.0f - metallic;
+        UptApplyRmao(specularTexel.xy, baseColor, specularF0, roughness);
     }
     else if ((material.padding0 & kUpt04MaterialClassifierDriveLegacySpec) != 0u
         && route == kUpt04MatClassRouteLegacySpecGloss

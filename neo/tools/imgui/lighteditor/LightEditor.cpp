@@ -434,10 +434,14 @@ void LightEditor::Init( const idDict* dict, idEntity* light )
 	}
 
 	this->lightEntity = light;
+	ptAvailable = dict && light && renderer_clean::ReadPtFixture( light, ptEdit, true );
+	ptEditing = ptAvailable;
 }
 
 void LightEditor::Reset()
 {
+	LeavePtFixture();
+	ptAvailable = false;
 	title = "Light Editor: no Light selected!";
 	entityPos.x = idMath::INFINITUM;
 	entityPos.y = idMath::INFINITUM;
@@ -705,14 +709,534 @@ static float* vecToArr( idVec3& v )
 
 
 
+// Inverse of the PT primary ray: viewaxis rows are forward, left and up.
+// Draw in the unjittered game viewport, independent of the native light gizmo.
+static void DrawPtGuide( const renderView_t& view, const idVec3 points[6],
+						 const renderer_clean::PtFixtureEdit& edit, uint64_t clips )
+{
+	if( !( view.fov_x > 0 && view.fov_x < 179 && view.fov_y > 0 && view.fov_y < 179 ) )
+	{
+		return;
+	}
+
+	const float tx = idMath::Tan( DEG2RAD( view.fov_x ) * 0.5f );
+	const float ty = idMath::Tan( DEG2RAD( view.fov_y ) * 0.5f );
+	ImGuiViewport* viewport = ImGui::GetMainViewport();
+	ImDrawList* draw = ImGui::GetBackgroundDrawList( viewport );
+	auto project = [&]( const idVec3& p, float z )
+	{
+		return ImVec2( viewport->Pos.x + viewport->Size.x * ( 0.5f - 0.5f * ( p * view.viewaxis[1] ) / ( z * tx ) ),
+					   viewport->Pos.y + viewport->Size.y * ( 0.5f - 0.5f * ( p * view.viewaxis[2] ) / ( z * ty ) ) );
+	};
+
+	auto line = [&]( const idVec3& first, const idVec3& last, ImU32 color, bool tip = false )
+	{
+		idVec3 a = first - view.vieworg;
+		idVec3 b = last - view.vieworg;
+		float za = a * view.viewaxis[0];
+		float zb = b * view.viewaxis[0];
+		// Clip crossing segments before the perspective divide.
+		const float minZ = 0.1f;
+		if( za < minZ && zb < minZ )
+		{
+			return;
+		}
+		if( za < minZ )
+		{
+			a += ( b - a ) * ( ( minZ - za ) / ( zb - za ) );
+			za = minZ;
+		}
+		if( zb < minZ )
+		{
+			b += ( a - b ) * ( ( minZ - zb ) / ( za - zb ) );
+			zb = minZ;
+		}
+		const ImVec2 start = project( a, za );
+		const ImVec2 end = project( b, zb );
+		draw->AddLine( start, end, color, 2.0f );
+		if( tip && zb > minZ )
+		{
+			draw->AddCircleFilled( end, 3.0f, color );
+		}
+	};
+
+	const idVec3 u = ( points[1] - points[0] ) / edit.width;
+	const idVec3 v = ( points[3] - points[0] ) / edit.Height();
+	for( int i = 0; i < edit.Count(); ++i )
+	{
+		const idVec3 delta = u * edit.X( i ) + v * edit.Y( i );
+		const ImU32 color = ( clips & ( uint64_t( 1 ) << i ) ) ? IM_COL32( 255, 45, 45, 255 ) : IM_COL32( 62, 224, 255, 255 );
+		if( edit.Disc() )
+		{
+			const float radius = .5f * edit.width;
+			const idVec3 center = points[4] + delta;
+			idVec3 first = center + u * radius;
+			for( int j = 1; j <= 48; ++j )
+			{
+				const float a = j * ( idMath::TWO_PI / 48.f );
+				const idVec3 next = center + ( u * idMath::Cos( a ) + v * idMath::Sin( a ) ) * radius;
+				line( first, next, color );
+				first = next;
+			}
+		}
+		else for( int j = 0; j < 4; ++j )
+			line( points[j] + delta, points[( j + 1 ) % 4] + delta, color );
+		line( points[4] + delta, points[5] + delta, IM_COL32( 255, 179, 42, 255 ), true );
+	}
+}
+
+static void PtBeamPlot( const renderer_clean::PtBeam& beam, float degrees )
+{
+	using renderer_clean::PtBeam;
+	const ImVec2 pos = ImGui::GetCursorScreenPos();
+	const float w = ImGui::GetContentRegionAvail().x;
+	if( w <= 8.f ) return;
+	const float h = ImGui::GetTextLineHeight() * 4.f;
+	ImGui::Dummy( ImVec2( w, h ) );
+	ImDrawList* draw = ImGui::GetWindowDrawList();
+	draw->AddRectFilled( pos, ImVec2( pos.x + w, pos.y + h ), ImGui::GetColorU32( ImGuiCol_FrameBg ), 3 );
+	auto point = [&]( float angle, float value ) {
+		return ImVec2( pos.x + 4 + ( w - 8 ) * ( .5f + angle / 180.f ), pos.y + 4 + ( h - 8 ) * ( 1 - value ) );
+	};
+	auto guide = [&]( float full, float value, ImU32 color ) {
+		draw->AddLine( point( -90, value ), point( 90, value ), IM_COL32( 190, 200, 210, 60 ) );
+		for( int side = -1; side <= 1; side += 2 )
+		{
+			const float a = side * full * .5f;
+			draw->AddLine( point( a, value ), point( a, 0 ), color );
+			draw->AddCircleFilled( point( a, value ), 3, color );
+		}
+	};
+	auto intensity = [&]( float a ) { return float( beam.Relative( std::cos( 2 * PtBeam::Rad * a ) ) ); };
+	for( int i = -180; i <= 180; ++i )
+	{
+		const float a = .5f * i;
+		draw->PathLineTo( point( a, intensity( a ) ) );
+	}
+	draw->PathStroke( IM_COL32( 230, 239, 245, 255 ), 0, 1.6f );
+	guide( degrees, .5f, IM_COL32( 255, 194, 74, 255 ) );
+	guide( beam.Field(), .1f, IM_COL32( 65, 211, 246, 255 ) );
+	if( ImGui::IsItemHovered() )
+	{
+		const float a = idMath::ClampFloat( -90, 90, 180.f * ( ImGui::GetMousePos().x - pos.x - 4 ) / ( w - 8 ) - 90.f );
+		ImGui::SetTooltip( "%.1f deg off axis   %.1f%% of peak before recess", std::abs( a ), 100.f * intensity( a ) );
+	}
+}
+
+// The editor writes only the selected override's local offset or aim. Never
+// feed a PT drag through the native light editor's spawnarg apply/cancel path.
+static bool PtPlacementGizmo( renderer_clean::PtFixtureEdit& edit, const idVec3& origin,
+							  const idMat3& basis, bool rotate, bool local )
+{
+	viewDef_t view{};
+	auto* vp = ImGui::GetMainViewport();
+	idMat3 inverse = basis;
+	if( !gameEdit->PlayerGetRenderView( view.renderView ) || vp->Size.x < 1 || vp->Size.y < 1 ||
+		!inverse.InverseSelf() || !( view.renderView.fov_x > 0 && view.renderView.fov_x < 179 &&
+		view.renderView.fov_y > 0 && view.renderView.fov_y < 179 ) )
+		return false;
+	view.viewport.x1 = view.viewport.y1 = 0;
+	view.viewport.x2 = int( vp->Size.x ) - 1;
+	view.viewport.y2 = int( vp->Size.y ) - 1;
+	R_SetupViewMatrix( &view );
+	R_SetupProjectionMatrix( &view, false );
+	const idMat3 world = idAngles( edit.angles[0], edit.angles[1], edit.angles[2] ).ToMat3() * basis;
+	const idVec3 center = origin + idVec3( edit.offset[0], edit.offset[1], edit.offset[2] ) * basis;
+	idMat4 m = idMat4( world, center ).Transpose();
+	// BFGimguiImpl's BeginFrame supplies the full-screen, no-input gizmo drawlist.
+	ImGuizmo::SetID( 1271 );
+	ImGuizmo::SetRect( vp->Pos.x, vp->Pos.y, vp->Size.x, vp->Size.y );
+	ImGuizmo::SetOrthographic( false );
+	if( !ImGuizmo::Manipulate( view.worldSpace.modelViewMatrix, view.unjitteredProjectionMatrix,
+			rotate ? ImGuizmo::ROTATE : ImGuizmo::TRANSLATE, local ? ImGuizmo::LOCAL : ImGuizmo::WORLD,
+			m.ToFloatPtr() ) )
+		return false;
+	const idMat4 result = m.Transpose();
+	if( rotate )
+	{
+		const auto aim = ( result.ToMat3() * inverse ).ToAngles();
+		for( int i = 0; i < 3; ++i ) edit.angles[i] = aim[i];
+	}
+	else
+	{
+		const auto offset = ( result.GetTranslation() - origin ) * inverse;
+		for( int i = 0; i < 3; ++i ) edit.offset[i] = offset[i];
+	}
+	return true;
+}
+
+void LightEditor::LeavePtFixture()
+{
+	if( ptEditing && ImGuizmo::IsUsing() )
+	{
+		ImGuizmo::Enable( false );
+		ImGuizmo::Enable( true );
+	}
+	if( ptPreview )
+	{
+		renderer_clean::CancelPtFixturePreview();
+	}
+	ptPreview = false;
+	ptEditing = false;
+	ptStatus = nullptr;
+}
+
+void LightEditor::ShowFinder( bool show )
+{
+	if( !show ) renderer_clean::ClosePtFixturePresets();
+	ptFinder = show;
+	if( !isShown )
+	{
+		SetReleaseToolMouse( ptFinder );
+	}
+}
+
+void LightEditor::DrawFinder()
+{
+	if( !cvarSystem->GetCVarBool( "r_pt" ) )
+	{
+		if( ptFinder ) ShowFinder( false );
+		return;
+	}
+	bool open = ptFinder;
+	renderer_clean::DrawPtLightFinder( open );
+	if( open != ptFinder ) ShowFinder( open );
+}
+
+void LightEditor::ShowIt( bool show )
+{
+	if( !show )
+	{
+		LeavePtFixture();
+		SetReleaseToolMouse( ptFinder && cvarSystem->GetCVarBool( "r_pt" ) );
+	}
+	isShown = show;
+}
+
+void LightEditor::DrawPtFixture()
+{
+	if( ImGui::GetIO().KeysDown[K_ESCAPE] )
+	{
+		ShowIt( false );
+		return;
+	}
+	if( ImGui::Button( "Raster controls" ) )
+	{
+		// Only switch tabs. Keep the selected spawn's draft and live preview.
+		ptEditing = false;
+		return;
+	}
+	ImGui::SameLine();
+	const bool reset = ImGui::Button( "Reset PT to stock" );
+	ImGui::SeparatorText( entityName.c_str() );
+	ImGui::TextWrapped( "Raster texture: %s", cur.strTexture.Length() ? cur.strTexture.c_str() : "(default)" );
+	ImGui::TextWrapped( "Save to keep changes. Closing or switching lights discards the draft." );
+	renderer_clean::DrawPtJointLights( lightEntity );
+
+	using renderer_clean::PtShape;
+	renderer_clean::PtFixtureEdit edit = reset ? renderer_clean::PtFixtureEdit{} : ptEdit;
+	char linked[256] = {};
+	bool mute = !edit.muteLinked.empty();
+	bool changed = reset;
+	changed |= ImGui::Checkbox( "Disable light", &edit.disabled );
+	if( edit.disabled ) ImGui::TextWrapped( "PT light off. Re-enable to restore its controls." );
+	ImGui::BeginDisabled( edit.disabled );
+	const bool sphereMode = !edit.IsPlanar() && !edit.IsFlashlight();
+	if( ImGui::RadioButton( "Sphere", sphereMode ) && !sphereMode )
+	{
+		edit.shape = PtShape::Sphere;
+		changed = true;
+	}
+	ImGui::SameLine();
+	if( ImGui::RadioButton( "Rectangle", edit.IsRectangle() ) && !edit.IsRectangle() )
+	{
+		edit.shape = PtShape::Rectangle;
+		changed = true;
+	}
+	ImGui::SameLine();
+	ImGui::BeginDisabled( edit.pairPanel );
+	if( ImGui::RadioButton( "Disc", edit.Disc() ) && !edit.Disc() )
+	{
+		edit.shape = PtShape::Disc;
+		changed = true;
+	}
+	ImGui::SameLine();
+	if( ImGui::RadioButton( "Flashlight", edit.IsFlashlight() ) && !edit.IsFlashlight() )
+	{
+		edit.shape = PtShape::Flashlight;
+		changed = true;
+	}
+	ImGui::EndDisabled();
+	if( edit.IsFlashlight() )
+	{
+		changed |= renderer_clean::DrawPtFixtureBeam( edit );
+	}
+	else if( !edit.IsPlanar() )
+	{
+		const ImGuiSliderFlags clamp = ImGuiSliderFlags_AlwaysClamp;
+		ImGui::TextDisabled( "Ctrl+click sliders to type a value" );
+		bool sphere = ImGui::DragFloat( "Sphere radius", &edit.sphereRadius, 0.125f, .25f, 64, "%.3f", clamp );
+		sphere |= ImGui::DragFloat( "Intensity", &edit.sphereIntensity, .01f, 0, 64, "%.3fx", clamp );
+		sphere |= ImGui::Checkbox( "Legacy radius power", &edit.sphereLegacyPower );
+		ImGui::SeparatorText( "Placement" );
+		ImGui::Checkbox( "Local axes", &ptLocal );
+		ImGui::TextUnformatted( "Offset from analytic origin (X, Y, Z)" );
+		ImGui::SetNextItemWidth( -1.0f );
+		sphere |= ImGui::InputFloat3( "##sphereOffset", edit.offset, "%.5f" );
+		idVec3 origin;
+		idMat3 basis;
+		if( !edit.disabled && renderer_clean::PtFixtureBasis( lightEntity, origin, basis, nullptr, 0, true ) )
+			sphere |= PtPlacementGizmo( edit, origin, basis, false, ptLocal );
+		if( sphere )
+		{
+			edit.shape = PtShape::Sphere;
+			changed = true;
+		}
+		ImGui::TextWrapped( "Radius controls softness at constant power. Legacy power uses the raster light volume." );
+	}
+	else
+	{
+		if( edit.CanPair() && edit.artwork.empty() ) ImGui::TextWrapped( "Pair aligned emitting artwork to avoid duplicate illumination." );
+		ImGui::SeparatorText( "Placement" );
+		if( ImGui::RadioButton( "Move", !ptRotate ) ) ptRotate = false;
+		ImGui::SameLine();
+		if( ImGui::RadioButton( "Rotate", ptRotate ) ) ptRotate = true;
+		ImGui::SameLine();
+		ImGui::Checkbox( "Local axes", &ptLocal );
+		const ImGuiSliderFlags clamp = ImGuiSliderFlags_AlwaysClamp;
+		ImGui::TextUnformatted( "Local offset (X, Y, Z)" );
+		ImGui::SetNextItemWidth( -1.0f );
+		changed |= ImGui::InputFloat3( "##offset", edit.offset, "%.5f" );
+		ImGui::TextUnformatted( "Aim (pitch, yaw, roll in degrees)" );
+		ImGui::SetNextItemWidth( -1.0f );
+		changed |= ImGui::InputFloat3( "##aim", edit.angles, "%.5f" );
+		ImGui::TextDisabled( "Ctrl+click sliders to type a value" );
+		changed |= ImGui::DragFloat( edit.Disc() ? "Diameter" : "Width", &edit.width, 0.25f, 0.25f, 4096, "%.2f", clamp );
+		if( !edit.Disc() ) changed |= ImGui::DragFloat( "Length", &edit.length, 0.25f, 0.25f, 4096, "%.2f", clamp );
+		ImGui::SeparatorText( "Array" );
+		ImGui::BeginDisabled( edit.pairPanel );
+		changed |= ImGui::SliderInt( "X count", &edit.countX, 1, edit.MaxAxis, "%d", clamp );
+		changed |= ImGui::SliderInt( "Y count", &edit.countY, 1, edit.MaxAxis, "%d", clamp );
+		if( edit.countX > 1 ) changed |= ImGui::DragFloat( "X spacing", &edit.spacingX, .25f, .25f, 4096, "%.3f", clamp );
+		if( edit.countY > 1 ) changed |= ImGui::DragFloat( "Y spacing", &edit.spacingY, .25f, .25f, 4096, "%.3f", clamp );
+		ImGui::EndDisabled();
+		if( edit.pairPanel ) ImGui::TextWrapped( "Unpair the quad before choosing Disc or an array." );
+		if( edit.Count() > 1 )
+		{
+			ImGui::TextDisabled( "Centred grid / centre-to-centre spacing" );
+			changed |= ImGui::Checkbox( "Full intensity per light", &edit.perLight );
+			ImGui::Text( "%d lights at %.3fx each", edit.Count(), edit.CellIntensity() );
+		}
+		ImGui::SeparatorText( "Light" );
+		changed |= ImGui::DragFloat( "Recess", &edit.depth, 0.25f, 0, 1024, "%.2f", clamp );
+		changed |= ImGui::DragFloat( "Intensity", &edit.intensity, 0.01f, 0, 64, "%.2fx", clamp );
+		changed |= ImGui::Checkbox( "Legacy radius power", &edit.legacyPower );
+		if( ImGui::IsItemHovered() )
+			ImGui::SetTooltip( "Off uses a common power scale. Both modes keep scripted colour, flicker and on/off." );
+		ImGui::TextDisabled( "Cyan aperture / red intersection / amber normal" );
+		using renderer_clean::PtBeam;
+		if( ImGui::SliderFloat( "Beam (50%)", &edit.beamDegrees, PtBeam::Narrow, PtBeam::Wide, "%.1f deg", clamp ) )
+		{
+			if( edit.fieldDegrees > 0 )
+			{
+				edit.beamDegrees = PtBeam::Tick( edit.beamDegrees );
+				if( edit.fieldDegrees < PtBeam::MinField( edit.beamDegrees ) )
+					edit.fieldDegrees = PtBeam::MinField( edit.beamDegrees );
+			}
+			changed = true;
+		}
+		if( ImGui::IsItemHovered() )
+			ImGui::SetTooltip( "Full angle at half intensity before recess clipping. Auto field at 120 degrees is diffuse." );
+		float field = edit.fieldDegrees > 0 ? edit.fieldDegrees :
+			PtBeam::Evaluate( edit.beamDegrees, 0, edit.width, edit.length, 0 ).Field();
+		if( ImGui::SliderFloat( "Field (10%)", &field, PtBeam::MinField( edit.beamDegrees ), PtBeam::MaxField, "%.1f deg", clamp ) )
+		{
+			edit.beamDegrees = PtBeam::Tick( edit.beamDegrees );
+			edit.fieldDegrees = PtBeam::Tick( field );
+			changed = true;
+		}
+		if( ImGui::IsItemHovered() )
+			ImGui::SetTooltip( "Full angle at 10%% intensity. Increase for softer spill. Manual angles use half-degree steps." );
+		ImGui::BeginDisabled( edit.fieldDegrees == 0 );
+		if( ImGui::SmallButton( "Auto field" ) )
+		{
+			edit.fieldDegrees = 0;
+			changed = true;
+		}
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::TextDisabled( "%s / before recess", edit.fieldDegrees > 0 ? "Manual" : "Auto" );
+		changed |= ImGui::SliderFloat( "Recovery", &edit.recoveryPercent, 0.f, 100.f, "%.1f%%", clamp );
+		if( ImGui::IsItemHovered() )
+			ImGui::SetTooltip( "Fraction of blocked power redistributed into the exiting beam. Zero is an absorbing recess." );
+		const auto beam = PtBeam::Evaluate( edit.beamDegrees, edit.recoveryPercent, edit.width, edit.length, edit.depth, edit.fieldDegrees, edit.Disc() );
+		PtBeamPlot( beam, edit.beamDegrees );
+		ImGui::Text( "Output %.1f%% of input   |   Peak %.2fx", 100.*beam.transmission*beam.Recovery(),
+			beam.Peak()*beam.Recovery() );
+		if( beam.limited ) ImGui::TextWrapped( "Recovery limited to 64x gain. Reduce recess or narrow the beam." );
+		if( !edit.artwork.empty() )
+		{
+			ImGui::TextWrapped( "Preset linked to %d panel(s). Visible artwork stays lit.", int( edit.artwork.size() ) );
+			if( ImGui::Button( "Unlink panel lighting" ) )
+			{
+				edit.UnlinkArtwork();
+				changed = true;
+			}
+		}
+		else if( edit.CanPair() )
+		{
+			ImGui::BeginDisabled( mute );
+			changed |= ImGui::Checkbox( "Pair aligned emissive quad", &edit.pairPanel );
+			ImGui::EndDisabled();
+		}
+		if( edit.pairPanel )
+		{
+			ImGui::TextWrapped( "Needs two matching, admitted triangles. An unmatched aperture keeps stock lighting." );
+		}
+		// Let active numeric fields process a click away before ImGuizmo
+		// checks IsAnyItemActive, so a drag can begin on that same click.
+		idVec3 origin;
+		idMat3 basis;
+		if( renderer_clean::PtFixtureBasis( lightEntity, origin, basis, linked, sizeof( linked ) ) )
+		{
+			if( *linked )
+			{
+				ImGui::TextWrapped( "Shares sound with %s. Its light is edited separately.", linked );
+			}
+			if( !edit.pairPanel && edit.artwork.empty() && ( *linked || mute ) )
+			{
+				if( ImGui::Checkbox( "Mute linked stock light", &mute ) )
+				{
+					edit.muteLinked = mute ? linked : "";
+					changed = true;
+				}
+				if( mute ) ImGui::TextWrapped( "Save to retain the mute for %s. Its sound stays active.", edit.muteLinked.c_str() );
+			}
+			if( !edit.disabled ) changed |= PtPlacementGizmo( edit, origin, basis, ptRotate, ptLocal );
+		}
+	}
+
+	ImGui::EndDisabled();
+	if( changed )
+	{
+		if( !edit.IsPlanar() || edit.countX != ptEdit.countX || edit.countY != ptEdit.countY )
+			edit.UnlinkArtwork();
+		if( renderer_clean::PreviewPtFixture( lightEntity, edit ) )
+		{
+			ptEdit = edit;
+			ptPreview = true;
+			ptStatus = nullptr;
+		}
+		else
+		{
+			ptStatus = mute ? "Check values and link. Only a stock companion can be muted." :
+				"Preview rejected. Check the light and values.";
+		}
+	}
+
+	ImGui::Spacing();
+	const auto feedback = renderer_clean::PtFixturePreviewState();
+	const auto state = feedback.state;
+	const bool ready = state == renderer_clean::PtPreviewState::Captured;
+	if( ptPreview )
+	{
+		ImGui::TextWrapped( "%s", ready ? "Preview captured" :
+			state == renderer_clean::PtPreviewState::Pending ? "Waiting for PT capture" :
+			feedback.reason );
+		if( ready && ptEdit.HasOverride() )
+		{
+			if( feedback.submitted )
+			{
+				ImGui::Text( "Submitted light peak %.4g", feedback.submittedPeak );
+				if( !ptEdit.disabled && ptEdit.IsPlanar() && !ptEdit.muteLinked.empty() ) ImGui::TextWrapped( "%s", feedback.muted ?
+					"Linked stock light muted. Ready to save." : "Linked light unavailable for isolation." );
+			}
+			else ImGui::TextDisabled( "Waiting for renderer submission" );
+			if( !feedback.inPortal ) ImGui::TextWrapped( "Outside current portal eligibility." );
+			if( feedback.soundDriven )
+				ImGui::TextWrapped( "%s", feedback.hasSound ? "Sound-driven animation" : "Sound-driven light has no emitter." );
+			if( feedback.fixedPeak > 0 )
+				ImGui::Text( "Input peak %.4g   |   Legacy gain %.2fx", feedback.fixedPeak, feedback.legacyPeak / feedback.fixedPeak );
+			else
+				ImGui::TextWrapped( "Native light output is zero this frame." );
+		}
+	}
+	ImGui::BeginDisabled( !ptPreview || !renderer_clean::PtFixtureReadyToSave( ptEdit, feedback ) );
+	if( ImGui::Button( ptEdit.HasOverride() ? "Save PT override" : "Save reset to stock" ) )
+	{
+		if( renderer_clean::SavePtFixture( lightEntity, ptEdit ) )
+		{
+			renderer_clean::CancelPtFixturePreview();
+			ptPreview = false;
+			ptStatus = ptEdit.HasOverride() ? "PT override saved" : "Stock lighting restored";
+		}
+		else
+		{
+			ptStatus = "Save failed. Changes remain in preview.";
+		}
+	}
+	ImGui::EndDisabled();
+	ImGui::SameLine();
+	ImGui::BeginDisabled( !ptPreview );
+	if( ImGui::Button( "Discard" ) )
+	{
+		renderer_clean::CancelPtFixturePreview();
+		ptPreview = false;
+		ptStatus = nullptr;
+		ptAvailable = renderer_clean::ReadPtFixture( lightEntity, ptEdit );
+		ptEditing = ptAvailable;
+	}
+	ImGui::EndDisabled();
+	if( ptStatus )
+	{
+		ImGui::TextWrapped( "%s", ptStatus );
+	}
+
+	idVec3 points[6];
+	renderView_t view;
+	uint64_t clips = 0;
+	if( ptEditing && !ptEdit.disabled && ptEdit.IsPlanar() && renderer_clean::PtFixtureGuide( lightEntity, ptEdit, points, clips )
+			&& gameEdit->PlayerGetRenderView( view ) )
+	{
+		renderer_clean::DrawPtOrigins( lightEntity, &points[4] );
+		DrawPtGuide( view, points, ptEdit, clips );
+		if( clips ) ImGui::TextColored( ImVec4( 1, .3f, .3f, 1 ), "Aperture intersects or sits behind geometry" );
+	}
+	else if( ptEditing && !ptEdit.disabled && ptEdit.IsFlashlight() )
+		renderer_clean::DrawPtBeamGuide( lightEntity, ptEdit );
+	else if( ptEditing ) renderer_clean::DrawPtOrigins( lightEntity, nullptr,
+		ptEdit.disabled ? 0.f : ptEdit.sphereRadius, ptEdit.offset );
+}
+
 void LightEditor::Draw()
 {
+	// A renderer switch ends a PT drag without touching native spawn args.
+	// Neither the native Cancel shortcut nor the gizmo may consume this input.
+	if( ( ptEditing || ptPreview ) && !cvarSystem->GetCVarBool( "r_pt" ) )
+	{
+		ShowIt( false );
+		return;
+	}
 	bool changes = false;
 	bool showTool = isShown;
-	bool isOpen;
 
-	if( ImGui::Begin( title, &isOpen ) )
+	if( ImGui::Begin( title, &showTool ) && showTool )
 	{
+		if( ptAvailable && !ptEditing && cvarSystem->GetCVarBool( "r_pt" ) && ImGui::Button( ptPreview ? "Resume PT draft" : "Edit PT fixture" ) )
+		{
+			renderer_clean::PtFixtureEdit saved;
+			ptAvailable = renderer_clean::ReadPtFixture( lightEntity, saved );
+			if( !ptPreview ) ptEdit = saved;
+			ptEditing = ptAvailable;
+		}
+		// Isolate PT input from native shortcuts, gizmo and spawn-arg writes.
+		if( ptEditing )
+		{
+			DrawPtFixture();
+			ImGui::End();
+			return;
+		}
+
 		// RB: handle arrow key inputs like in TrenchBroom
 		ImGuiIO& io = ImGui::GetIO();
 
@@ -1230,8 +1754,7 @@ void LightEditor::Draw()
 
 	if( isShown && !showTool )
 	{
-		isShown = showTool;
-		SetReleaseToolMouse( false );
+		ShowIt( false );
 	}
 }
 

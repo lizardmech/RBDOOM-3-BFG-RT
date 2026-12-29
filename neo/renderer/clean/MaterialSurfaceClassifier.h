@@ -59,6 +59,7 @@ struct ClassifiedSurfaceMaterial {
   bool noSelfShadow = false;
   bool twoSided = false;
   bool frontCutout = false;
+  bool structuralCutout = false; // Only world and rigid geometry may opt into PT shadow coverage.
   bool implicitSpecular = false;
   bool emissiveEnabled = false;
   bool pureAdditiveEmitter = false;

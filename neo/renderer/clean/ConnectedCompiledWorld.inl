@@ -743,7 +743,7 @@ AdmissionError BeginCompiledWorld(idRenderWorldLocal &world,const renderView_s &
   plan->unifiedSkinned=true;
   plan->mergedRigid=true;
   UnifiedRigidArenaLimits rigidLimits{};
-  UnifiedSkinnedArenaLimits skinnedLimits{};
+  UnifiedSkinnedArenaLimits skinnedLimits = configuredSkinnedLimits;
   if(config.staticLimits.skin.bytes)
     skinnedLimits.maxGpuBytes=std::max(skinnedLimits.maxGpuBytes,config.staticLimits.skin.bytes);
   const auto memberCount=uint64_t(areas.Num());
@@ -970,6 +970,7 @@ AdmissionError BeginCompiledWorld(idRenderWorldLocal &world,const renderView_s &
       ordinary.ordinal = surface.ordinal;
       ordinary.frontCutout = isCutout && cls.frontCutout;
       ordinary.noEmitterShadow = isCutout && !cls.castsShadow;
+      ordinary.cutoutShadow = isCutout && cls.structuralCutout && !animatedUv;
       ordinary.alphaCutoff = isCutout ? cls.alphaCutoff : 0.0f;
       if (animatedUv) {
         gpu::AreaAnimatedUv uv;
@@ -998,10 +999,12 @@ AdmissionError BeginCompiledWorld(idRenderWorldLocal &world,const renderView_s &
         ordinary.emissionColor = cls.emissiveColor;
         ordinary.emissionStage = cls.emissiveStage >= 0 ? uint32_t(cls.emissiveStage) : 0u;
         ordinary.emissionEnabled = true;
+        ordinary.emissionRepeat = emissiveInfo.repeat && cls.emissive && cls.emissive->GetDeclaredRepeat()==TR_REPEAT;
         ordinary.emissionLightCandidate = allowLightCandidate;
         if(allowLightCandidate) emissiveTrianglesPlanned += surfaceTris;
         if (layered) {
           layerRow.materialIndex = matIdx;
+          ordinary.singleStageRow = layers.stages.size()==1;
           ordinary.emissionStageRow = rigidLimits.maxSlots * gpu::RigidConditionalBindingsPerSlot + matIdx;
           auto value = EvaluateLayeredEmission(*material, layers, layerRow, parms.shaderParms,
                                                view.shaderParms, float(clock) * .001f,

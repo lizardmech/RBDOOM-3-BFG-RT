@@ -2179,7 +2179,7 @@ AdmissionError ValidateNativeLightRows(RootStamp stamp,const NativeSphereLight *
                 "Correct explicit light count");
   for (uint64_t i = 0; i < count; ++i) {
     const auto &l = lights[i];
-    if (l.identity.world != stamp.world || !l.identity.generation ||
+    if (!l.rectangle.Valid() || !l.projector.Valid(l.rectangle.width != 0) || l.identity.world != stamp.world || !l.identity.generation ||
         !l.revision || l.identity.slot == UINT32_MAX ||
         !std::isfinite(l.emitterRadius) || l.emitterRadius <= 0 ||
         !std::isfinite(l.influenceRadius) || l.influenceRadius <= 1 ||

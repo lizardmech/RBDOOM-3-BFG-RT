@@ -36,6 +36,7 @@ enum MaterialEditDomain : uint32_t { EditRoughness = 1, EditMetalness = 2, EditT
 struct MaterialEdit {
   MaterialSliders sliders;
   bool maps = true;
+  int cutoutShadow = 0; // Auto, Native, Disabled. GPU edit word 3, bits 3-4.
   uint8_t tint[3] = {255, 255, 255};
   uint16_t strength = 0, mode = 0;
 };
@@ -44,6 +45,7 @@ constexpr uint32_t TintStrengthMax = 65535;
 
 struct MaterialEditorState {
   bool open = false, pickRequested = false, pickSubmitted = false, mapCompatible = false;
+  bool cutoutShadowEligible = false;
   uint32_t key = 0, dirty = 0;
   bool sourceChanged = false;
   std::string name, status;
@@ -166,6 +168,10 @@ bool ReadMaterialEdits(const std::optional<std::string> &data, MaterialEditTable
         if (found == std::end(TintModes)) return false;
         edit.strength = uint16_t(std::lround(strength * TintStrengthMax));
         edit.mode = uint16_t(found - std::begin(TintModes));
+      } else if (property == "cutoutShadow") {
+        std::string mode;
+        if (!(row >> mode) || (mode != "native" && mode != "off" && mode != "auto")) return false;
+        edit.cutoutShadow = mode == "native" ? 1 : mode == "off" ? 2 : 0;
       } else if (property == "maps") {
         std::string mode;
         if (!(row >> mode) || (mode != "off" && mode != "auto")) return false;
@@ -185,6 +191,7 @@ std::string WriteMaterialEdits(const MaterialEditTable &table) {
   out << MaterialEditsHeader << '\n' << std::setprecision(9);
   for (const auto &[name, edit] : table) {
     out << std::quoted(name) << " maps " << (edit.maps ? "auto" : "off");
+    if (edit.cutoutShadow) out << " cutoutShadow " << (edit.cutoutShadow == 1 ? "native" : "off");
     if (edit.sliders.roughEnabled) out << " roughness " << edit.sliders.roughness;
     if (edit.sliders.metalEnabled) out << " metalness " << edit.sliders.metalness;
     if (edit.strength) {
@@ -379,6 +386,7 @@ void PollMaterialPick() {
   if (!material || !DeclManagerOwnsMaterialAtIndex(material, int(key - 1))) return;
   editor.key = key;
   editor.mapCompatible = (pick & (1u << 16)) != 0;
+  editor.cutoutShadowEligible = (pick & (1u << 17)) != 0;
   editor.name = material->GetName();
   RestoreSelectedMaterial();
   editor.status.clear();
@@ -458,6 +466,11 @@ void DrawMaterialEditor() {
         edit.mode = uint16_t(mode);
       }
       editor.dirty |= (rough ? EditRoughness : 0u) | (metal ? EditMetalness : 0u) | (color ? EditTint : 0u);
+      if (editor.cutoutShadowEligible) {
+        if (ImGui::Combo("Cutout shadows", &edit.cutoutShadow, "Auto (both sides)\0Native\0Disabled\0"))
+          RefreshMaterialRow(editor.name);
+        ImGui::TextDisabled("Native keeps the original shadow and face rules.");
+      }
       const bool source = ImGui::Checkbox("Use PT texture package", &edit.maps);
       const bool legacy = !savedMaterials.count(editor.name) && legacyMaterials.count(editor.name);
       const bool adopt = legacy && ImGui::Button("Preview bitmap priority");

@@ -2,6 +2,7 @@
 // Explicit previous-renderer sphere compatibility, not native spatial parity.
 #pragma once
 #include "SceneState.h"
+#include "PtBeam.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -23,6 +24,58 @@ struct PreviousSphereSettings {
            std::isfinite(emitterRadius) && emitterRadius > 0;
   }
 };
+// Analytic subtype. Width zero denotes the original sphere. Dimensions
+// are in world units, twist in radians about the outward unit normal.
+struct PtRectangle {
+  std::array<float, 3> normal{};
+  float width = 0, length = 0, twist = 0, depth = 0;
+  uint32_t beam = 0;
+  bool disc = false;
+  float Area() const { return disc ? .7853981633974483f*width*width : width*length; }
+  bool Valid() const {
+    if (!width) return !disc && !beam && length == 0 && twist == 0 && depth == 0 && normal == std::array<float,3>{};
+    const float n2 = normal[0]*normal[0] + normal[1]*normal[1] + normal[2]*normal[2];
+    return (!disc || width == length) && PtBeam::Valid(beam) && width >= .25f && width <= 4096 && length >= .25f && length <= 4096 &&
+        std::fabs(n2 - 1.f) < .0001f && std::isfinite(twist) && depth >= 0 && depth <= 1024;
+  }
+  bool operator==(const PtRectangle &r) const {
+    return normal == r.normal && width == r.width && length == r.length &&
+        twist == r.twist && depth == r.depth && beam == r.beam && disc == r.disc;
+  }
+};
+// Projectors use the usual finite sphere visibility distribution. The two
+// triangle IDs hold image indices and an octahedral lens right vector,
+// or two radial ring payloads when the lens has rotational symmetry.
+constexpr uint32_t PtProjectorFlag = 1u << 20;
+constexpr uint32_t PtRadialLens = 1u << 31;
+struct PtProjector {
+  std::array<float,3> axis{};
+  float slope = 0;
+  uint32_t textures = UINT32_MAX, right = 0, lens = 0;
+  bool operator==(const PtProjector &p) const {
+    return axis == p.axis && slope == p.slope && textures == p.textures &&
+        right == p.right && lens == p.lens;
+  }
+  bool Valid(bool planar) const {
+    if (!slope) return *this == PtProjector{};
+    const float n2 = axis[0]*axis[0] + axis[1]*axis[1] + axis[2]*axis[2];
+    if (planar || !(slope > 0 && slope <= 8 && std::fabs(n2-1.f) < .0001f)) return false;
+    if (lens & PtRadialLens) {
+      // Low bits are reserved for history and handedness. The top
+      // byte of each ring forms one half of the hotspot radius.
+      const auto ring=[](uint32_t bits) {
+        return ((bits>>8)&255u) != 0 && ((bits>>16)&255u) <= 250u;
+      };
+      return !(lens & 15u) && ((textures|right)>>24) && ring(textures) && ring(right);
+    }
+    return !(lens & ~0x3ff8u) && (textures == UINT32_MAX ||
+          ((textures & 65535u) < gpu::WorldScreenAtlasTexture &&
+           (textures >> 16) < gpu::WorldScreenAtlasTexture));
+  }
+};
+constexpr uint32_t PtPanelArtworkFlag = 1u << 22;
+constexpr uint32_t PtDiscFlag = 1u << 21;
+constexpr uint32_t PtRectangleFlag = 1u << 23;
 struct NativeSphereLight {
   InstanceHandle identity; // Separate native-light slot namespace.
   uint64_t revision = 0;
@@ -31,7 +84,24 @@ struct NativeSphereLight {
   std::array<float, 3> origin{}, radiance{};
   float emitterRadius = 0, influenceRadius = 0;
   int32_t portalDepth = 0, portalArea = 0;
+  PtRectangle rectangle;
+  PtProjector projector;
 };
+// Preserve the chosen reference integral before clipping. Scripted black
+// stays black. Directional gain and optional recovery are evaluated only at
+// the actual ray in the shader, keeping proposal weights independent of peak.
+inline bool ScaleFixture(NativeSphereLight &row, float intensity,
+                         const std::array<float,3> *fixedRadiance = nullptr) {
+  if (!row.rectangle.Valid() || !row.rectangle.width || !(intensity >= 0 && intensity <= 64)) return false;
+  if (fixedRadiance) row.radiance = *fixedRadiance;
+  const float scale = intensity * 4.f * 3.14159265358979323846f * row.emitterRadius *
+      row.emitterRadius / row.rectangle.Area();
+  for (float &rgb : row.radiance) {
+    rgb *= scale;
+    if (!std::isfinite(rgb)) return false;
+  }
+  return true;
+}
 struct SphereLightRecord {
   float positionAndRadius[4], normalAndArea[4], radianceAndLuminance[4],
       uvOrDoomParams[4];
@@ -67,7 +137,7 @@ inline bool SameSphereState(const NativeSphereLight &a,
          a.radiance == b.radiance && a.emitterRadius == b.emitterRadius &&
          a.influenceRadius == b.influenceRadius &&
          a.nativeFlags == b.nativeFlags && a.portalDepth == b.portalDepth &&
-         a.portalArea == b.portalArea;
+         a.portalArea == b.portalArea && a.rectangle == b.rectangle && a.projector == b.projector;
 }
 inline bool SphereActive(const NativeSphereLight &light) {
   return *std::max_element(light.radiance.begin(), light.radiance.end()) > 0;
@@ -100,7 +170,7 @@ inline bool PackSphereLights(const std::vector<NativeSphereLight> &current,
             l.emitterRadius > 64 || !std::isfinite(l.influenceRadius) ||
             l.influenceRadius <= 1)
           return false;
-        if (l.portalDepth < -1 || l.portalDepth > 8 || l.portalArea < -1 ||
+        if (!l.rectangle.Valid() || !l.projector.Valid(l.rectangle.width != 0) || l.portalDepth < -1 || l.portalDepth > 8 || l.portalArea < -1 ||
             (l.nativeFlags & ~5u) != 0)
           return false;
         for (unsigned c = 0; c < 3; ++c)
@@ -156,13 +226,34 @@ inline bool PackSphereLights(const std::vector<NativeSphereLight> &current,
       r.type = 2;
       r.sourceIndex = dense;
       r.flags = l.nativeFlags | 1u;
+      if (l.rectangle.width) {
+        const auto &rect = l.rectangle;
+        r.flags |= PtRectangleFlag;
+        std::copy(rect.normal.begin(), rect.normal.end(), r.normalAndArea);
+        if (rect.disc) r.flags |= PtDiscFlag;
+        r.normalAndArea[3] = rect.Area();
+        // Keep the legacy importance/ranking radius positive without
+        // introducing any sphere intersection for the rectangular source.
+        r.positionAndRadius[3] = std::sqrt(r.normalAndArea[3] / (4.f * 3.14159265358979323846f));
+        r.uvOrDoomParams[1] = rect.depth;
+        std::memcpy(&r.instanceId, &rect.width, sizeof(float));
+        std::memcpy(&r.primitiveIndex, &rect.twist, sizeof(float));
+      }
+      if (l.projector.slope) {
+        const auto &p = l.projector;
+        r.flags |= PtProjectorFlag;
+        std::copy(p.axis.begin(), p.axis.end(), r.normalAndArea);
+        r.uvOrDoomParams[1] = p.slope;
+        r.instanceId = p.textures;
+        r.primitiveIndex = p.right;
+      }
       r.materialOrLightId = l.identity.slot;
       r.identityA = l.identity.slot;
       r.identityB = l.entityNumber;
       const auto peak =
           std::max(l.radiance[0], std::max(l.radiance[1], l.radiance[2]));
       r.previousIndex = UINT32_MAX;
-      r.padding0 = 1;
+      r.padding0 = 1u | l.rectangle.beam | l.projector.lens;
       if (peak > 0) {
         r.flags |= 2u | (1u << 24);
         r.padding0 |= 2;

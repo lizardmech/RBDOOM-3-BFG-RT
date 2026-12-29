@@ -772,7 +772,8 @@ AdmissionError EvaluateNativeSphere(RootStamp stamp, const idRenderWorldLocal &w
     const idRenderLightLocal &light, InstanceHandle identity, uint64_t revision,
     const NativeGameLightOwner *currentOwner, const renderView_s &view,
     const NativeAdmissionLimits &limits, const NativePortalDomain *domain, NativeSphereLight &owned,
-    std::vector<float> &evaluated, std::array<float, 3> *nativeRgb) {
+    std::vector<float> &evaluated, std::array<float, 3> *nativeRgb,
+    std::array<float, 3> *fixedRadiance) {
   const auto &policy = limits.previousSphere;
   const int slot = light.index;
   auto fail = [&](AdmissionCode code, const char *reason, const char *action,
@@ -889,7 +890,8 @@ AdmissionError EvaluateNativeSphere(RootStamp stamp, const idRenderWorldLocal &w
                         std::max(policy.legacyRadiusMin, 0.0f),
                         std::max(std::max(policy.legacyRadiusMin, 0.0f),
                                  policy.legacyRadiusMax));
-  float scale = clamp(policy.intensity, 0, 16);
+  const float baseScale = clamp(policy.intensity, 0, 16);
+  float scale = baseScale;
   if (policy.preserveLegacyPower) {
     const auto ratio = legacy / emitter;
     scale *= ratio * ratio;
@@ -910,9 +912,14 @@ AdmissionError EvaluateNativeSphere(RootStamp stamp, const idRenderWorldLocal &w
         "source");
   if ((light.globalLightOrigin - view.vieworg) * view.viewaxis[0] < 0)
     owned.nativeFlags |= 4;
+  const float analytic = connected::CurrentPtLightScales().analytic;
   for (unsigned c = 0; c < 3; ++c) {
+    // Take the same evaluated RGB before the legacy size multiplier.
+    // In particular never re-evaluate a SOUND stage for the editor.
+    if (fixedRadiance)
+      (*fixedRadiance)[c] = std::max(best[c], 0.0f) * baseScale * analytic;
     owned.origin[c] = light.globalLightOrigin[c];
-    owned.radiance[c] = std::max(best[c], 0.0f) * scale * connected::CurrentPtLightScales().analytic;
+    owned.radiance[c] = std::max(best[c], 0.0f) * scale * analytic;
   }
   if (domain) {
     auto status = ApplyNativeLightPortal(world, light, *domain, owned);

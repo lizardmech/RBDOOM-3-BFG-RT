@@ -4,6 +4,7 @@
 import replica_scene;
 import upt04_initial_bindings;
 import upt04_light_contract;
+import upt04_local_light_proposal;
 import upt04_material_texture_decode;
 import upt04_material_set_live_probe;
 import upt04_receiver_decals;
@@ -197,8 +198,8 @@ float GlassFresnel(float cosine)
 }
 
 // Native translucent interactions do not cast a shadow ray. This thin-sheet
-// approximation uses the current local sphere lights and a smooth distance
-// fade, leaving the single terminal reflection ray as the only extra trace.
+// approximation uses current analytic lights. Keep the distance fade for
+// stock spheres and the single terminal reflection ray as the only extra trace.
 float3 GlassDirect(float3 position, float3 n, float3 v, uint firstLight)
 {
     float3 sum = 0.0;
@@ -206,14 +207,27 @@ float3 GlassDirect(float3 position, float3 n, float3 v, uint firstLight)
         const uint id = draws.Load(firstLight + 4u * i);
         if (id == ~0u) break;
         const Upt04UnifiedLightRecord light = Upt04LoadCurrentLightRecord(id);
-        const float3 delta = light.positionAndRadius.xyz - position;
-        const float distanceSq = dot(delta, delta);
-        if (!(distanceSq > 1e-6)) continue;
-        const float range = light.uvOrDoomParams.x;
-        const float fade = saturate(1.0 - distanceSq / (range * range));
-        const float radius = light.positionAndRadius.w;
-        const float omega = saturate(radius * radius / distanceSq);
-        const float3 l = delta * rsqrt(distanceSq);
+        float3 l;
+        float fade, omega;
+        float3 radiance = max(light.radianceAndLuminance.rgb, 0.0);
+        if (Upt04IsRectangle(light)) {
+            const Upt04LocalLightSample probe = Upt04SampleAnalyticLight(light, position, float2(0.5));
+            if (probe.status != kUpt04SampleValidPositive) continue;
+            l = probe.direction;
+            radiance = probe.radiance;
+            fade = 1.0f;
+            // Same bounded projected-solid-angle scale as the stock highlight.
+            omega = saturate(0.31830988618f / probe.solidAnglePdf);
+        } else {
+            const float3 delta = light.positionAndRadius.xyz - position;
+            const float distanceSq = dot(delta, delta);
+            if (!(distanceSq > 1e-6)) continue;
+            const float range = light.uvOrDoomParams.x;
+            fade = saturate(1.0 - distanceSq / (range * range));
+            const float radius = light.positionAndRadius.w;
+            omega = saturate(radius * radius / distanceSq);
+            l = delta * rsqrt(distanceSq);
+        }
         if (dot(n, l) <= 0.0) continue;
         const float3 halfway = l + v;
         const float3 h = halfway * rsqrt(max(dot(halfway, halfway), 1e-6));
@@ -221,7 +235,7 @@ float3 GlassDirect(float3 position, float3 n, float3 v, uint firstLight)
         // A clear dielectric reflects direct light. A broad diffuse term
         // makes the pane glow and hides the separately lit geometry behind it.
         const float fresnel = GlassFresnel(dot(v, h));
-        sum += max(light.radianceAndLuminance.rgb, 0.0) * (omega * fade * fade * fresnel * gloss);
+        sum += radiance * (omega * fade * fade * fresnel * gloss);
     }
     return sum;
 }

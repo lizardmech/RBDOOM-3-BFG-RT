@@ -217,6 +217,8 @@ public bool RcpEmitterBarycentrics(Upt04UnifiedLightRecord light,
 public float RcpAnalyticConditionalAreaPdf(Upt04UnifiedLightRecord light,
     float3 viewer, float3 endpoint)
 {
+    if (Upt04IsRectangle(light))
+        return Upt04RectangleAreaPdf(light, viewer, endpoint);
     float radius = light.positionAndRadius.w;
     float3 toCenter = light.positionAndRadius.xyz - viewer;
     float centerDistance2 = dot(toCenter, toCenter);
@@ -303,7 +305,7 @@ public RcpLightSample RcpSampleLight(RcpSurface surface, uint seed, uint vertex)
     }
     if (id >= context.count || !Upt04FinitePositive(identityPdf)) return result;
     Upt04UnifiedLightRecord light = Upt04LoadCurrentLightRecord(id);
-    if (!Upt04UnifiedLightRecordStructurallyValid(light)) return result;
+    if ((light.flags & kUpt04PanelArtwork) != 0u || !Upt04UnifiedLightRecordStructurallyValid(light)) return result;
     float2 uv = float2(RcpRandom(seed, vertex, 4u), RcpRandom(seed, vertex, 5u));
     Upt04LocalLightSample sample = (Upt04LocalLightSample)0;
     float conditionalAreaPdf = 0.0f;
@@ -311,8 +313,9 @@ public RcpLightSample RcpSampleLight(RcpSurface surface, uint seed, uint vertex)
     {
         if (!Upt04AnalyticLightCurrentPortalEligible(light,
             gUpt04Control.availabilityFlags)) return result;
-        sample = Upt04SampleAnalyticSphere(light, surface.pos, uv);
-        conditionalAreaPdf = RcpAnalyticConditionalAreaPdf(light, surface.pos, sample.position);
+        sample = Upt04SampleAnalyticLight(light, surface.pos, uv);
+        conditionalAreaPdf = Upt04IsRectangle(light) ? asfloat(sample.reserved)
+            : RcpAnalyticConditionalAreaPdf(light, surface.pos, sample.position);
     }
     else if (light.type == kUpt04LightEmissiveTriangle)
     {
@@ -359,7 +362,7 @@ public RcpLightSample RcpSampleLight(RcpSurface surface, uint seed, uint vertex)
     // Reuse the already-loaded native record; no second light lookup.
     result.transient = light.type == kUpt04LightDoomAnalytic
         && ((light.flags & kUpt04LightUnstableDynamic) != 0u || (light.padding0 & 4u) == 0u);
-    result.delta = false; // Native local universe contains finite triangles/spheres.
+    result.delta = false; // Finite, including NEE-only analytic sources.
     result.valid = Upt04FinitePositive(result.pdfArea);
     RcpTraceBits(110u,uint3(id,result.valid?1u:0u,result.transient?1u:0u));
     RcpTraceValue(111u,result.pos);RcpTraceValue(112u,result.n);RcpTraceValue(113u,result.Le);
@@ -371,6 +374,7 @@ public float RcpLightPdfArea(RcpSurface surface, uint id, float3 endpoint)
 {
     if (id >= gUpt04Control.currentLightCount) return 0.0f;
     Upt04UnifiedLightRecord light = Upt04LoadCurrentLightRecord(id);
+    if ((light.flags & kUpt04PanelArtwork) != 0u) return 0.0f;
     float conditional = 0.0f;
     if (light.type == kUpt04LightDoomAnalytic)
     {
@@ -402,15 +406,38 @@ public float RcpLightPdfArea(RcpSurface surface, uint id, float3 endpoint)
     return RcpLightIdentityPdf(context, id) * conditional;
 }
 
-public RcpLight RcpGetLight(uint id, float3 viewer, float3 endpoint)
+public RcpLight RcpGetLight(uint id, float3 viewer, float3 endpoint, bool exactMirror = false)
 {
     RcpLight result = (RcpLight)0;
     if (id >= gUpt04Control.currentLightCount) return result;
     Upt04UnifiedLightRecord light = Upt04LoadCurrentLightRecord(id);
+    // A singular mirror sees the real artwork with no continuous NEE
+    // competitor. Other paths still need a finite geometric normal for
+    // octahedral packing, even though this endpoint contributes no Le.
+    if (!exactMirror && (light.flags & kUpt04PanelArtwork) != 0u)
+    {
+        result.n = light.normalAndArea.xyz;
+        return result;
+    }
     if (light.type == kUpt04LightDoomAnalytic)
     {
-        result.n = normalize(endpoint - light.positionAndRadius.xyz);
-        result.Le = max(light.radianceAndLuminance.xyz, float3(0.0f));
+        if (Upt04IsRectangle(light))
+        {
+            // Reconnection keeps the front endpoint but changes the viewer.
+            // The ray may now miss the recessed emitter through the aperture.
+            if (!(Upt04RectangleAreaPdf(light, viewer, endpoint) > 0.0f)) return result;
+            result.n = normalize(light.normalAndArea.xyz);
+            const float cosine = dot(result.n, normalize(viewer - endpoint));
+            result.Le = max(light.radianceAndLuminance.xyz, float3(0.0f))
+                * Upt04RectangleBeam(light, cosine);
+            if (!all(isfinite(result.Le))) return (RcpLight)0;
+        }
+        else
+        {
+            result.n = normalize(endpoint - light.positionAndRadius.xyz);
+            result.Le = max(light.radianceAndLuminance.xyz, float3(0.0f));
+            if (Upt04IsProjector(light)) result.Le *= Upt04ProjectorResponse(light, viewer);
+        }
         result.enabled = Upt04AnalyticLightCurrentPortalEligible(light,
             gUpt04Control.availabilityFlags) ? 1.0f : 0.0f;
     }
@@ -466,7 +493,8 @@ public bool RcpRemapHistoryLight(inout RcpReservoir reservoir, float previousEmi
     if (mapped >= gUpt04Control.currentLightCount) return false;
     Upt04UnifiedLightRecord oldLight = gRcpPreviousLights[reservoir.rcLightId];
     Upt04UnifiedLightRecord light = Upt04LoadCurrentLightRecord(mapped);
-    if (oldLight.type != light.type || oldLight.identityA != light.identityA
+    if (((oldLight.flags | light.flags) & kUpt04PanelArtwork) != 0u ||
+        oldLight.type != light.type || oldLight.identityA != light.identityA
         || oldLight.identityB != light.identityB
         || oldLight.materialOrLightId != light.materialOrLightId
         || any(oldLight.positionAndRadius != light.positionAndRadius)
@@ -479,8 +507,20 @@ public bool RcpRemapHistoryLight(inout RcpReservoir reservoir, float previousEmi
         // cannot certify this donor; fall back locally to the fresh sample.
         if ((light.padding0 & 3u) != 1u) return false;
     }
-    if (light.type == kUpt04LightDoomAnalytic
-        && oldLight.uvOrDoomParams.x != light.uvOrDoomParams.x) return false;
+    if (light.type == kUpt04LightDoomAnalytic)
+    {
+        if (oldLight.uvOrDoomParams.x != light.uvOrDoomParams.x
+            || Upt04IsProjector(oldLight) != Upt04IsProjector(light)
+            || Upt04IsDisc(oldLight) != Upt04IsDisc(light)
+            || Upt04IsRectangle(oldLight) != Upt04IsRectangle(light)) return false;
+        // Equal area does not imply equal support. Width, twist and recess
+        // are not part of the persistent native light identity.
+        if ((Upt04IsRectangle(light) || Upt04IsProjector(light))
+            && (oldLight.instanceId != light.instanceId
+                || oldLight.primitiveIndex != light.primitiveIndex
+                || (oldLight.padding0 >> 3u) != (light.padding0 >> 3u)
+                || oldLight.uvOrDoomParams.y != light.uvOrDoomParams.y)) return false;
+    }
     uint d = reservoir.header & 15u, k = (reservoir.header >> 4u) & 15u;
     if (k < d)
     {

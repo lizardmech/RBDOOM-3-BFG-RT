@@ -52,6 +52,19 @@ extern idCVar r_cleanRegisteredStaticCensus;
 idCVar binaryLoadRenderModels( "binaryLoadRenderModels", "1", CVAR_NEW, "enable binary load/write of render models" );
 idCVar preload_MapModels( "preload_MapModels", "1", CVAR_SYSTEM | CVAR_BOOL, "preload models during begin or end levelload" );
 
+// A BRMn cache describes only the original mesh. Never mix it with, or
+// populate it from, an authored frame pair. Includes preload via FindModel.
+static bool HasMd5Pair( const idRenderModel& model, const char* source )
+{
+	return typeid( model ) == typeid( idRenderModelMD5 ) && idRenderModelMD5::HasBindCompanion( source );
+}
+
+static bool UsedMd5Pair( const idRenderModel& model )
+{
+	return typeid( model ) == typeid( idRenderModelMD5 ) &&
+		static_cast<const idRenderModelMD5&>( model ).LoadedWithCompanion();
+}
+
 static idFile* OpenModelBinary( const idRenderModel& model, const char* path )
 {
 #if !defined( DMAP )
@@ -409,7 +422,7 @@ idRenderModel* idRenderModelManagerLocal::GetModel( const char* _modelName, bool
 					sourceTimeStamp = fileSystem->GetTimestamp( canonical );
 				}
 
-				if( model->SupportsBinaryModel() && binaryLoadRenderModels.GetBool() )
+				if( model->SupportsBinaryModel() && binaryLoadRenderModels.GetBool() && !HasMd5Pair( *model, canonical ) )
 				{
 					idFileLocal file( OpenModelBinary( *model, generatedFileName ) );
 					model->PurgeModel();
@@ -518,9 +531,10 @@ idRenderModel* idRenderModelManagerLocal::GetModel( const char* _modelName, bool
 			sourceTimeStamp = fileSystem->GetTimestamp( canonical );
 		}
 
-		idFileLocal file( OpenModelBinary( *model, generatedFileName ) );
+		const bool bindPair = HasMd5Pair( *model, canonical );
+		idFileLocal file( bindPair ? nullptr : OpenModelBinary( *model, generatedFileName ) );
 
-		if( !model->SupportsBinaryModel() || !binaryLoadRenderModels.GetBool() )
+		if( bindPair || !model->SupportsBinaryModel() || !binaryLoadRenderModels.GetBool() )
 		{
 			model->InitFromFile( canonical, options );
 		}
@@ -543,7 +557,7 @@ idRenderModel* idRenderModelManagerLocal::GetModel( const char* _modelName, bool
 				model->InitFromFile( canonical, options );
 
 				// RB: default models shouldn't be cached as binary models
-				if( !model->IsDefaultModel() )
+				if( !model->IsDefaultModel() && !UsedMd5Pair( *model ) )
 				{
 					idFileLocal outputFile( fileSystem->OpenFileWrite( generatedFileName, "fs_basepath" ) );
 					idLib::Printf( "Writing %s\n", generatedFileName.c_str() );
@@ -844,7 +858,10 @@ void idRenderModelManagerLocal::ReloadModels( bool forceAll )
 		isGLTF = extension.Icmp( "glb" ) == 0 || extension.Icmp( "gltf" ) == 0;
 		const idDeclModelDef* modelDef = NULL;
 
-		if( !forceAll )
+		// A companion can be added, removed or replaced without changing
+		// the MD5 timestamp. Re-read these pairs on explicit reloadModels.
+		if( !forceAll && !HasMd5Pair( *model, filename ) &&
+			!( UsedMd5Pair( *model ) && fileSystem->GetFileLength( filename ) > 0 ) )
 		{
 			// check timestamp
 			ID_TIME_T current;

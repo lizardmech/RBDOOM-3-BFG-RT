@@ -163,7 +163,7 @@ public float3 RcpExactReflection(RcpSurface primary, uint seed, out float hitDis
     radiance += hit.decal.irisEmission + hit.decal.screenEmission;
 #endif
     if (hit.prim != ~0u) {
-        RcpLight emitter = RcpGetLight(hit.prim,primary.pos,hit.pos);
+        RcpLight emitter = RcpGetLight(hit.prim,primary.pos,hit.pos,true);
         if (emitter.enabled > 0 && dot(emitter.n,-direction) > 0) {
             float3 emitted = emitter.Le;
 #ifdef UPT_COMPILED_DECALS
@@ -873,6 +873,9 @@ public RcpShift RcpShiftPath(RcpReservoir path,RcpSurface receiver,bool previous
             RcpLight light=RcpGetLight(path.rcLightId,receiver.pos,path.rcPos);
             float3 emission=light.enabled>0?light.Le:float3(0);
             float areaPdf=RcpLightPdfArea(receiver,path.rcLightId,path.rcPos);
+            // A shifted NEE endpoint outside the new aperture has no density.
+            // Reject before dividing. A BSDF hit can still have no NEE support.
+            if(technique==RcpTechniqueNee && (!(areaPdf>0) || !isfinite(areaPdf))) return result;
             float neePdf=areaPdf/geometry;
             float marginal=RcpPdfMarginal(receiver,direction);
             if(technique==RcpTechniqueNee)

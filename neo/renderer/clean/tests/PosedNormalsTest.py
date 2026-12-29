@@ -180,6 +180,19 @@ void checkNormals()
         UptPrimaryFrame frame = UptPrimaryInterpolateFrame(a,b,c,3u,0u,(UptSceneTransform)0,uv,float3(0,0,-1));
         const float3 N=float3(0.3,0,0.9), T=float3(0.9,0,-0.3), B=float3(0.3,0.9,0)*float(side);
         if (!frame.posedFrame || dot(frame.normal,normalize(N))<0.99999) ++errors;
+        // Packed MD5TBN1 handedness already includes the UV convention.
+        // Both normal-map encodings must preserve +Y on either chart.
+        for (uint mode=1; mode<=2; ++mode) {
+            UptSceneResponse mat=(UptSceneResponse)0;
+            mat.classification1=mode<<18;
+            for (uint step=0; step<=1; ++step) {
+                float y=0.6*float(step);
+                float4 bump=mode==1 ? float4(0,y,1,1) : float4(1,y,1,0);
+                float2 decoded=UptPrimaryMatClassNormalXY(mat,bump,0);
+                float3 mapped=UptPrimaryMapNormal(decoded,float3(0,0,1),float3(1,0,0),float3(0,side,0),true);
+                if (length(mapped-float3(0,y*side,step==0 ? 1.0 : 0.8))>1e-5) ++errors;
+            }
+        }
         for (uint i=0; i<3; i++) {
             const float2 xy=i==0 ? float2(0) : i==1 ? float2(0.2,0.6) : float2(0.82,0.75);
             const float3 expected=normalize(T*xy.x+B*xy.y+N*sqrt(abs(1-dot(xy,xy))));

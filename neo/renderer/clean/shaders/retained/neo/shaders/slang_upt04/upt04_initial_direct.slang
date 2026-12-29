@@ -363,7 +363,7 @@ public Upt04DirectRisProposal Upt04EvaluatePreviousBestProposal<
         Upt04LoadCurrentLightRecord(currentDenseIndex);
     const uint expectedType = emissive
         ? kUpt04LightEmissiveTriangle : kUpt04LightDoomAnalytic;
-    if (light.type != expectedType
+    if ((light.flags & kUpt04PanelArtwork) != 0u || light.type != expectedType
         || source.candidate.identity1 != Upt04StableLightIdentityFingerprint(light))
     {
         diagnostics |= kUpt04D0DiagPreviousRemapFailure;
@@ -443,7 +443,7 @@ public Upt04DirectRisProposal Upt04EvaluatePreviousBestProposal<
             diagnostics |= kUpt04D0DiagPreviousReplayFailure;
             return proposal;
         }
-        sample = Upt04SampleAnalyticSphere(
+        sample = Upt04SampleAnalyticLight(
             light,
             receiver.worldPositionAndViewDepth.xyz,
             float2(

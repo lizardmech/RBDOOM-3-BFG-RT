@@ -164,6 +164,7 @@ private:
 	idMat3					launchAxis;
 
 	void					AddDefaultDamageEffect( const trace_t& collision, const idVec3& velocity );
+	void					AddProjectileLight();
 	void					AddParticlesAndLight();
 
 	void					Event_Explode();

@@ -240,13 +240,16 @@ struct OpaqueSurface {
   std::shared_ptr<const Image> coverage;
   float alphaCutoff = 0;
   bool frontCutout = false;
-  bool noEmitterShadow = false; // Private fixed area cutouts preserve native noShadows.
+  bool noEmitterShadow = false; // Keep native policy available for the material editor.
+  bool cutoutShadow = false;
   ImageRevision emissionRevision;
   std::shared_ptr<const Image> emission;
   uint32_t emissionWidth = 0, emissionHeight = 0;
   std::array<float,3> emissionColor{}; // Current enabled, nonnegative native RGB.
   uint32_t emissionStage = UINT32_MAX; // Authored ordinal, never a base-stage ordinal.
   bool emissionEnabled = false;
+  bool emissionRepeat = false;
+  bool singleStageRow = false; // One animated stage using the layered transport.
   uint32_t emissionStageRow = UINT32_MAX;
   bool emissionLightCandidate = true; // Native capture fills the prototype's distinct promotion decision.
   // The second UV pair normally carries bump coordinates. Certified static

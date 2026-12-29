@@ -218,12 +218,24 @@ struct Pipeline {
       if (owner.fixedMap && (stageName=="direct" || stageName=="path" ||
           stageName=="temporal" || stageName=="spatial" || stageName=="primary")) {
         if (activeSchema!=&mergedSchema) mergedSchema=*activeSchema;
-        if (stageName=="direct")
+        // The fixed visibility shaders read the same per-bank receiver and
+        // current material response as the primary pass. The frozen offline
+        // interfaces predate these reads. Rebind supplies the live version.
+        if (stageName=="direct") {
           mergedSchema.bindings.push_back({0,9,4,0,"ssbos","gUpt04StaticTriangleClasses","","",true,false});
+          mergedSchema.bindings.push_back({0,91,0,96,"ubos","RcpNativeControls_natural","","",false,false});
+          mergedSchema.bindings.push_back({3,512,0,144,"ubos","UptSceneCounts_natural","","",false,false});
+          mergedSchema.bindings.push_back({3,513,64,0,"ssbos","gUptSceneInstances","","",true,false});
+        }
+        if (stageName!="primary") {
+          mergedSchema.bindings.push_back({2,261,0,0,"separate_images","gUptReceiverIdentity","utexture2DArray","",false,false});
+          if (stageName=="temporal")
+            mergedSchema.bindings.push_back({2,262,0,0,"separate_images","gUptPreviousReceiverIdentity","utexture2DArray","",false,false});
+          mergedSchema.bindings.push_back({3,518,112,0,"ssbos","gUptSceneResponses","","",true,false});
+        }
         mergedSchema.bindings.push_back({3,gpu::CompiledDecalBinding,16,0,"ssbos","gUptDecalRows","","",true,false});
-        if (stageName != "direct")
-          mergedSchema.bindings.push_back({3,gpu::MaterialOverrideBinding,0,0,
-              "ssbos","gUptMaterialOverrides","","",true,false});
+        mergedSchema.bindings.push_back({3,gpu::MaterialOverrideBinding,0,0,
+            "ssbos","gUptMaterialOverrides","","",true,false});
         activeSchema=&mergedSchema;
       }
       auto shaderName = StageBinaryName(owner, stageName, cutoutDirect);

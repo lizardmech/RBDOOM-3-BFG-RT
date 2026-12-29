@@ -234,6 +234,8 @@ struct DecalReceiverRange {
     }
 };
 inline constexpr uint32_t CompiledFrontCutout = 0x20000000u; // TriangleFact and CandidatePolicy class flags.
+// Separate from the original winding and noShadows policy, for live PT edits.
+inline constexpr uint32_t CompiledCutoutShadow = 0x40000000u; // Triangle class word only.
 // Sky uses the material flag word. Front sided cutouts use the triangle class word.
 inline constexpr uint32_t CandidateSkyAperture = 0x20000000u;
 inline constexpr uint32_t CandidateNoEmitterShadow = 0x80000000u;

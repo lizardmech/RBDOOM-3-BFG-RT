@@ -97,6 +97,7 @@ public UptPrimarySurface UptPrimaryBuildSurface(UptPrimaryMaterialControls contr
 #if UPT_COMPILED_DECALS
     surface.editorMaterialKey = (response.flags & (0x40000u | kUptMaterialUnitAlphaLightBody)) == 0u
         ? (response.classification0 >> 16u) | (UptMaterialMapCompatible(response.flags) ? 0x10000u : 0u)
+            | ((surface.flags & kUptCompiledCutoutShadow) != 0u ? 0x20000u : 0u)
         : 0u;
 #endif
     surface.material=UptPrimaryBuildMaterial(controls,response,input.shading,specularUv,coverageUv);

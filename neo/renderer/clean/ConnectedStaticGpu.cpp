@@ -200,6 +200,9 @@ struct CompiledEmitterVersion {
   uint64_t topologyEpoch = 0;
   uint32_t layeredChangedRows = 0, layeredChangedTriangles = 0;
   std::map<uint32_t, RigidEmitter> active;
+  std::vector<fixture::PanelTarget> fixturePanels;
+  std::vector<fixture::Pair> matches;
+  std::vector<fixture::PanelIssue> panelIssues;
   std::map<uint32_t, std::array<float, 3>> areaColors;
   std::shared_ptr<const std::vector<gpu::RigidConditionalEmission>> areaLayers;
   std::shared_ptr<const PreparedEmission> emission;
@@ -282,8 +285,12 @@ bool AreaArtworkChanged(const UnifiedRigidFrameUpdate *update, const UnifiedRigi
 std::shared_ptr<const CompiledEmitterVersion> UpdateCompiledEmitters(
     const std::shared_ptr<const CompiledEmitterVersion> &before,
     const UnifiedRigidFrameUpdate *update, const UnifiedRigidFrameUpdate *previousUpdate,
-    const PreparedEmission &area, const RootStamp &stamp) {
-  if (!update) return before;
+    const PreparedEmission &area, const RootStamp &stamp, const std::vector<fixture::PanelTarget> &panels) {
+  const bool changedPanels = before ? before->fixturePanels != panels : !panels.empty();
+  if (!update) {
+    Check(!changedPanels, "Missing ownership for a PT fixture panel change");
+    return before;
+  }
   std::shared_ptr<CompiledEmitterVersion> next;
   bool membershipChanged = !before;
   std::vector<std::pair<uint32_t, std::array<float, 3>>> changedAreaColors;
@@ -292,6 +299,8 @@ std::shared_ptr<const CompiledEmitterVersion> UpdateCompiledEmitters(
   auto ensureNext = [&] {
     if (!next) {
       next = std::make_shared<CompiledEmitterVersion>();
+      next->fixturePanels = panels;
+      if (before) { next->matches = before->matches; next->panelIssues = before->panelIssues; }
       if (before) {
         next->active = before->active;
         next->areaColors = before->areaColors;
@@ -299,6 +308,10 @@ std::shared_ptr<const CompiledEmitterVersion> UpdateCompiledEmitters(
       }
     }
   };
+  if (changedPanels) {
+    ensureNext();
+    membershipChanged = true;
+  }
   for (const auto &ov : update->areaEmissionOverrides) {
     const auto *colors = next ? &next->areaColors : before ? &before->areaColors : nullptr;
     const auto found = colors ? colors->find(ov.materialIndex) : decltype(colors->end()){};
@@ -435,7 +448,16 @@ std::shared_ptr<const CompiledEmitterVersion> UpdateCompiledEmitters(
             } else {
               shapeChanged[idx] = 1;
             }
+            if (!panels.empty() && shapeChanged[idx] &&
+                (!prevGeomBuf || size_t(prevGeomBase + built + 1) * 16 > prevGeomBuf->size() ||
+                 fixture::TouchesPanel(panels,tri,prevGeomBuf->data()+size_t(prevGeomBase+built)*16))) {
+              // Either endpoint can create/remove an ambiguity, including
+              // a previously unmatched rigid moving back into alignment.
+              fallbackToFull = true;
+              break;
+            }
             auto rec = tri.record;
+            rec.flags |= prevRecords[idx].flags & PtPanelArtworkFlag;
             rec.sourceIndex = idx;
             rec.previousIndex = idx;
             rec.flags |= (1u << 24) | (1u << 25);
@@ -685,6 +707,7 @@ std::shared_ptr<const CompiledEmitterVersion> UpdateCompiledEmitters(
       if (!it->second[0].second && !it->second[1].second) it = slotRanges->erase(it);
       else ++it;
     }
+    next->matches = fixture::ResolvePanels(panels,emission.triangles,&next->panelIssues);
     next->emission = std::move(emissionPtr);
     next->areaMaterialIndices = std::move(areaMatIndices);
     next->rigidDynamicIndices = std::move(rigidDynIndices);
@@ -695,6 +718,11 @@ std::shared_ptr<const CompiledEmitterVersion> UpdateCompiledEmitters(
     next->sharedIdentityRemap = std::make_shared<std::vector<uint32_t>>(std::move(next->packed.packed.previousToCurrent));
     next->previousToCurrent = std::move(transition.packed.previousToCurrent);
     next->transitionRecords = std::move(transition.packed.records);
+    // Leave the original proposal distribution and hit lookup intact. A
+    // draw of paired art is a null sample, never a resampled proposal.
+    // The fast color-only path preserves the bit on static prefix rows.
+    fixture::MarkPanels(next->matches, next->packed.packed.records);
+    fixture::MarkPanels(next->matches, next->transitionRecords);
     if (before) {
       for (size_t i = 0; i < next->transitionRecords.size(); ++i) {
         auto &tr = next->transitionRecords[i];
@@ -1135,7 +1163,6 @@ static DisplayResult RecordGpuFrame(GpuFrameHandle owner,
   const auto &root=owner.root;const auto frame=owner.Read();
   const auto stamp=owner.Stamp();
   const bool fixedMap=bool(owner.fixedMap);
-  const auto &currentLights=owner.Lights();
   const auto recordStart = std::chrono::steady_clock::now();
   const bool profiling=root && root->timings.captureProfile.enabled;
   GpuRecordAttemptScope recordAttempt(profiling,recordStart);
@@ -1205,8 +1232,8 @@ static DisplayResult RecordGpuFrame(GpuFrameHandle owner,
     detailStart=startDetail();
     Check(!owner.fixedLights || (owner.fixedLights->stamp==stamp &&
           owner.fixedLights->viewTime==frame.camera.time[0]),"Compiled light envelope does not match the frame");
-    for(const auto &light:currentLights) Check(light.identity.world==stamp.world,"Current light belongs to another world epoch");
-    Check(!frame.preparedLights || PreparedSphereMatches(currentLights,*frame.preparedLights),
+    for(const auto &light:owner.Lights()) Check(light.identity.world==stamp.world,"Current light belongs to another world epoch");
+    Check(!frame.preparedLights || PreparedSphereMatches(owner.Lights(),*frame.preparedLights),
           "Current light state does not match worker preparation");
     finishDetail(profile.lightCertificate,detailStart);
     detailStart=startDetail();
@@ -1336,11 +1363,40 @@ static DisplayResult RecordGpuFrame(GpuFrameHandle owner,
     auto skinAppend=p.skin && !fixedMap?p.skin->PrepareAppend(*root):nullptr;
     if(p.skin && !fixedMap)p.skin->Validate(*root,skinAppend.get());
     Check(lightCapacity == p.lightCapacity &&
-              currentLights.size() <= p.lightCapacity,
+              owner.Lights().size() <= p.lightCapacity,
           "Explicit native light version capacity changed or was exceeded");
     const auto mergeStart = std::chrono::steady_clock::now();
     finishPhase(profile.setup);
     detailStart=startDetail();
+    const auto *areaEmitters=fixedMap && root->emission.Enabled()?&owner.fixedMap->emission:nullptr;
+    const auto previousEmitters = p.committedLighting ? p.committedLighting->compiledEmitters : nullptr;
+    std::vector<fixture::PanelTarget> panels;
+    if (owner.fixedLights)
+      for (const auto &req : owner.fixedLights->fixturePanels) panels.emplace_back(req.corners,req.material,req.switched);
+    const auto emitters = areaEmitters && frame.preparedEmission
+        ? UpdateCompiledEmitters(previousEmitters, owner.unifiedRigid.get(),
+            p.committedRoot.unifiedRigid.get(), *frame.preparedEmission, stamp, panels)
+        : nullptr;
+    static const std::vector<fixture::Pair> noMatches;
+    const auto &matches = emitters ? emitters->matches : noMatches;
+    const auto &previousMatches = previousEmitters ? previousEmitters->matches : noMatches;
+    if (!panels.empty()) {
+      Check(!frame.preparedLights && (matches.empty() || matches.size() == panels.size()),
+            "PT panel resolution must precede packing");
+      bool restore=false;
+      for (size_t i=0;i<panels.size();++i)
+        if (!panels[i].material && (matches.empty() || matches[i]==fixture::Unmatched)) {restore=true;break;}
+      if (restore) {
+        // Copy only on local rejection. The source packet is immutable.
+        // Both the remap and the accepted predecessor must see stock values.
+        auto corrected = std::make_shared<CompiledLightFrame>(*owner.fixedLights);
+        fixture::RestoreUnmatched(*corrected,matches);
+        owner.fixedLights = std::move(corrected);
+      }
+    }
+    finishDetail(profile.emissionRemap,detailStart);
+    detailStart=startDetail();
+    const auto &currentLights=owner.Lights();
     SphereLightTable packed;
     const std::vector<NativeSphereLight> noPrevious;
     const auto &previousLights = p.committedRoot ? p.committedRoot.Lights() : noPrevious;
@@ -1424,12 +1480,6 @@ static DisplayResult RecordGpuFrame(GpuFrameHandle owner,
     else DescriptorMark(descriptorTrace,DescriptorEvent::NoCallReuse);
     profile.descriptors=lighting->descriptorNs/1000;
     detailStart=startDetail();
-    const auto *areaEmitters=fixedMap && root->emission.Enabled()?&owner.fixedMap->emission:nullptr;
-    const auto previousEmitters = p.committedLighting ? p.committedLighting->compiledEmitters : nullptr;
-    const auto emitters = areaEmitters && frame.preparedEmission
-        ? UpdateCompiledEmitters(previousEmitters, owner.unifiedRigid.get(),
-            p.committedRoot.unifiedRigid.get(), *frame.preparedEmission, stamp)
-        : nullptr;
     const auto *fixedEmitters = emitters ? &emitters->packed : areaEmitters;
     const auto *priorFixedEmitters = previousEmitters ? &previousEmitters->packed : areaEmitters;
     const bool emitterTransition = emitters != previousEmitters;
@@ -1604,7 +1654,11 @@ static DisplayResult RecordGpuFrame(GpuFrameHandle owner,
     const uint64_t overrideRevision = p.materialOverrides ? MaterialOverrideRevision() : 0;
     const bool overrideChanged = overrideRevision != p.acceptedMaterialOverrideRevision;
     const bool interactionChanged = p.frames != 0 &&
-        (overrideChanged || decalChanged || RigidInteractionChanged(owner.unifiedRigid.get(), p.unifiedRigidSlots) ||
+        ((owner.fixedLights && (!p.committedRoot.fixedLights ||
+          owner.fixedLights->fixtureRevision != p.committedRoot.fixedLights->fixtureRevision ||
+          owner.fixedLights->dynamicLightRevision != p.committedRoot.fixedLights->dynamicLightRevision ||
+          matches != previousMatches)) ||
+         overrideChanged || decalChanged || RigidInteractionChanged(owner.unifiedRigid.get(), p.unifiedRigidSlots) ||
          (scales.emissive > 0.0f && AreaArtworkChanged(owner.unifiedRigid.get(),
              p.committedRoot.unifiedRigid.get())));
     const auto& currentView = frame.camera;
@@ -1684,7 +1738,7 @@ static DisplayResult RecordGpuFrame(GpuFrameHandle owner,
     if (p.unifiedSkin && owner.unifiedSkinned && !owner.unifiedSkinned->activeSlots.empty()) {
       push[26] = frame.preparedStatic->rigidCount;
       push[27] = uint32_t(owner.unifiedSkinned->activeSlots.size());
-      push[28] = owner.unifiedSkinned->activeTriangleCount;
+      push[28] = owner.unifiedSkinned->triangles.extent;
       push[29] = owner.unifiedSkinned->bindIndexHighwater;
       push[30] = owner.unifiedSkinned->outputVertexHighwater;
     } else if (p.skin && !fixedMap) {
@@ -2210,6 +2264,9 @@ static DisplayResult RecordGpuFrame(GpuFrameHandle owner,
         pendingInfo.skinDispatchGroups =
             (1u + (s.maxDispatchVertices - 1u) / 64u) * uint64_t(s.dispatches.size());
       pendingInfo.skinSourceUploadBytes = skinSrcBytes;
+      pendingInfo.skinMetadataUploadBytes = s.metadataUploadBytes;
+      pendingInfo.skinActiveTriangles = skinUpdate.triangles.instanceTriangles;
+      pendingInfo.skinMetadataTriangles = skinUpdate.triangles.extent;
       pendingInfo.skinBindVertices = skinUpdate.bindVertexHighwater;
       pendingInfo.skinBindIndices = skinUpdate.bindIndexHighwater;
       pendingInfo.skinAppendedSources =
@@ -2790,6 +2847,20 @@ AdmissionError SubmitGpu(uint64_t serial, uint64_t submitMicroseconds) {
     }
     pendingLighting->previousCompiledEmitters = prevEmitters;
     pendingLighting->compiledEmitters = std::move(pendingCompiledEmitters);
+    if (const auto &lights=pending->committedRoot.fixedLights; lights && lights->previewArtwork) {
+      const auto &accepted=pendingLighting->compiledEmitters;
+      fixture::ReportArtwork(lights->fixtureRevision,lights->previewArtwork,lights->fixturePanels,
+          accepted?&accepted->matches:nullptr,accepted?&accepted->panelIssues:nullptr);
+    }
+    if (const auto &lights = pending->committedRoot.fixedLights;
+        lights && lights->previewRow < lights->rows.size()) {
+      const auto &accepted = pendingLighting->compiledEmitters;
+      const bool matched = lights->previewPanel == UINT32_MAX || (accepted &&
+          lights->previewPanel < accepted->matches.size() &&
+          accepted->matches[lights->previewPanel] != fixture::Unmatched);
+      fixture::ReportPreview(lights->fixtureRevision, matched,
+          lights->rows[lights->previewRow], lights->previewMuted);
+    }
     pendingLighting->areaUvs = pendingRoot.unifiedRigid ? pendingRoot.unifiedRigid->areaUvs : nullptr;
     pendingLighting->areaArtwork = pendingRoot.unifiedRigid ? pendingRoot.unifiedRigid->areaArtwork : nullptr;
     pendingLighting->areaLayers = pendingRoot.unifiedRigid ? pendingRoot.unifiedRigid->areaLayers : nullptr;

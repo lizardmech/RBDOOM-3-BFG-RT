@@ -11,6 +11,8 @@
 #include "NativeSourceProvider.h"
 #include "NativeEscapedPose.h"
 #include "NativeWorldAdmission.h"
+#include "PtFixtureCapture.h"
+#include "PtDynamicLights.h"
 #include "StaticDiagnosticSelection.h"
 #include "NativeDeclEpoch121.h"
 #include "NativeGameFrontend.h"
@@ -245,6 +247,22 @@ void NativeOwnerLightPresented(const idEntity &owner,int slot,bool weapon,bool g
   link.spawnId = gameLocal.spawnIds[entity];
   link.evaluatedStageColor = weapon;
 }
+// Only the producer of a newly allocated light can label it. Updates
+// animate that same instance. No entity pointer or handle survives free.
+static void TagEffectLight(int slot,const std::string &key) {
+  auto *world=dynamic_cast<idRenderWorldLocal *>(gameRenderWorld);
+  if (!world || slot<0 || slot>=world->lightDefs.Num()) return;
+  auto *light=world->lightDefs[slot];
+  if (!light || light->world!=world || light->index!=slot) return;
+  light->cleanEffectKey=key.c_str();
+}
+void NativeEffectLightCreated(int slot,const char *role,const char *definition) {
+  TagEffectLight(slot,dynamic_light::effects::Key(role,definition));
+}
+void NativeWeaponGlowCreated(int slot,const idDeclEntityDef *definition,const char *part) {
+  if (definition) TagEffectLight(slot,dynamic_light::effects::GlowKey(definition->GetName(),part));
+}
+
 void NativeGameLightPresented(const idLight &owner) {
   NativeOwnerLightPresented(owner,owner.GetLightDefHandle(),false,false);
 }
@@ -1404,6 +1422,45 @@ void AppendPlacedEffectLights(const idRenderWorldLocal &world, const renderView_
   }
 }
 
+// Only the player's actual flashlight pair is adapted. A turret or an
+// authored idLight can share the material without sharing the preset.
+void ApplyFlashlight(dynamic_light::Snapshot &snapshot,const idRenderLightLocal &light,
+    const std::array<float,3> &fixed,UnifiedShadingCache *cache,UnifiedShadingAppend *append,
+    NativeSphereLight &row) {
+  using namespace dynamic_light;
+  const auto &p=light.parms;
+  const auto &preset=snapshot.preset;
+  snapshot.status="Unsupported projection. Using the original PT sphere.";
+  if (preset.mode==LegacySphere) { snapshot.status="Original PT sphere"; return; }
+  if (preset.mode==Disabled) { row.radiance={}; snapshot.status="Disabled in PT"; return; }
+  if (p.pointLight || p.parallel || p.start.LengthSqr()!=0 ||
+      light.lightShader->GetNumStages()!=1) return;
+  auto unit=[](idVec3 v) {
+    v.Normalize();
+    return Vector{v.x,v.y,v.z};
+  };
+  const auto &stage=*light.lightShader->GetStage(0);
+  const float size=p.right.Length();
+  if (!(size>0 && std::fabs(p.up.Length()-size)<.001f && p.target.LengthSqr()>0) ||
+      stage.texture.hasMatrix || stage.texture.dynamic!=DI_STATIC ||
+      stage.texture.dynamicFrameCount || stage.texture.cinematic || stage.texture.videoMap) return;
+  uint32_t textures=UINT32_MAX;
+  if (preset.mode==Texture && cache && append) {
+    const auto image=cache->ResolveWeaponGuiLightImage(stage.texture.image,*append);
+    const auto falloff=cache->ResolveWeaponGuiLightImage(light.falloffImage,*append);
+    if (image.valid && falloff.valid && image.bindlessIndex<gpu::WorldScreenAtlasTexture &&
+        falloff.bindlessIndex<gpu::WorldScreenAtlasTexture)
+      textures=image.bindlessIndex | (falloff.bindlessIndex<<16);
+  }
+  const float range=(p.end*p.target)/p.target.Length();
+  if (!Apply(preset,unit(p.target*p.axis),unit(p.right*p.axis),unit(p.up*p.axis),
+             range,textures,fixed,row)) return;
+  snapshot.status=!SphereActive(row) ? "Source dark" : row.portalDepth<0 ? "Outside current portal set" :
+      preset.mode==Focused ? "Hotspot + spill" :
+      preset.mode==Circular ? "Circular beam" : textures==UINT32_MAX ?
+      "Texture unavailable. Using circular beam." : "Native beam texture and falloff";
+}
+
 } // namespace
 
 AdmissionError CaptureCompiledLights(idRenderWorldLocal &world, const renderView_s &view,
@@ -1444,6 +1501,29 @@ AdmissionError CaptureCompiledLights(idRenderWorldLocal &world, const renderView
         !equipped->IsHidden() && !equipped->IsHolstered() && !gameLocal.inCinematic &&
         player->CanShowWeaponViewmodel() && view.viewID == player->entityNumber + 1)
         ? equipped->CleanGuiLightHandle() : -1;
+    auto *torch=player ? player->flashlight.GetEntity() : nullptr;
+    const bool handheld=equipped && player && equipped->GetOwner()==player && player->IsEquippedFlashlight(equipped);
+    const bool mounted=torch && torch->GetOwner()==player && torch->GetDeclEntityDef();
+    // Classic mode can drive both the inventory muzzle and the separate
+    // flashlight entity, including while the weapon is being drawn.
+    const bool classic=handheld || (mounted && player->UsesClassicFlashlight());
+    auto beam=dynamic_light::Capture(mounted || handheld ? idPlayer::MountedFlashlightDef() : "",classic);
+    if (!handheld && equipped && equipped!=torch && equipped->GetOwner()==player) {
+      if (const auto *def=equipped->GetDeclEntityDef())
+        beam.effectsFrame.equipped=dynamic_light::effects::Key("muzzle",def->GetName());
+    }
+    frame->dynamicLightRevision=beam.revision;
+    auto fixtures = fixture::Capture();
+    const bool editing = fixtures.previewSpawn != -1;
+    const bool needFixed = editing || (fixtures.entries && !fixtures.entries->empty());
+    // Capture a diagnostic only for this selected spawn, using the same
+    // native pass as the renderer. No second lookup of dynamic registers.
+    auto previewOwner = [&](const idRenderLightLocal &light) {
+      const int ent = light.cleanGameOwnerEntity;
+      return editing && ent >= 0 && ent < MAX_GENTITIES && gameLocal.entities[ent] &&
+          gameLocal.spawnIds[ent] == light.cleanGameOwnerSpawn &&
+          gameLocal.GetSpawnId(gameLocal.entities[ent]) == fixtures.previewSpawn;
+    };
     // Unified world-light capture: walk all live idRenderLightLocal slots directly
     // (map idLights, flickering/sound lights, swinging projected lights, imp/projectile
     // lights, AI/sentry muzzle flashes, FX lights, weapon/flashlight/moveable lights).
@@ -1453,9 +1533,11 @@ AdmissionError CaptureCompiledLights(idRenderWorldLocal &world, const renderView
         continue;
       }
       if (NativeLightSuppressedForView(light->parms, view.viewID)) {
+        if (previewOwner(*light)) fixtures.feedback.reason = "Suppressed in this view.";
         continue;
       }
       if (light->lightShader && light->lightShader->Spectrum() != 0) {
+        if (previewOwner(*light)) fixtures.feedback.reason = "Spectrum lights use a separate renderer.";
         if (shading && append)
           CaptureProjectedPointStages(*light, view, limits, *shading, *append, frame->spectrum, true);
         ++frame->unsupported;
@@ -1467,6 +1549,7 @@ AdmissionError CaptureCompiledLights(idRenderWorldLocal &world, const renderView
       const InstanceHandle handle{portal.stamp.world, uint32_t(slot), light->cleanCompiledIncarnation};
       const bool isViewMuzzle = (slot == viewMuzzleSlot && viewMuzzleSlot >= 0);
       if (auto error = PreflightNativeSphere(portal.stamp, *light, limits, isViewMuzzle, true, registers)) {
+        if (previewOwner(*light)) fixtures.feedback.reason = error.reason;
         if (error.code == AdmissionCode::UnsupportedEntity ||
             error.code == AdmissionCode::UnsupportedMaterial ||
             error.code == AdmissionCode::SourceRevisionUnready ||
@@ -1499,6 +1582,9 @@ AdmissionError CaptureCompiledLights(idRenderWorldLocal &world, const renderView
     }
     std::shared_ptr<const NativePortalDomain> domain;
     if (auto error = CaptureNativePortalDomain(world,view,portal,domain,&adjacency)) return error;
+    frame->fixtureRevision = fixtures.revision;
+    if (world.lightDefs.Num() < 0x40000000)
+      fixtures.extraLimit = size_t(limits.maxNativeLights-owners.size());
     frame->rows.reserve(owners.size());
     std::vector<float> evaluated;
     uint32_t dense = 0;
@@ -1512,8 +1598,17 @@ AdmissionError CaptureCompiledLights(idRenderWorldLocal &world, const renderView
           light.cleanWeaponGuiLightOwner == equipped->entityNumber &&
           light.cleanWeaponGuiLightSpawn == gameLocal.spawnIds[equipped->entityNumber] &&
           light.cleanCompiledIncarnation == owner.light.generation;
+      const auto ownsBeam=[&](const idWeapon *source) {
+        return owner.entityNumber==uint32_t(source->entityNumber) &&
+            (source->CleanMuzzleLightHandle(false)==light.index || source->CleanMuzzleLightHandle(true)==light.index);
+      };
+      const bool flashlight=beam.selected && light.cleanWeaponLightPresented &&
+          ((mounted && ownsBeam(torch)) || (handheld && ownsBeam(equipped)));
+      std::array<float,3> fixedRadiance{};
       if (auto error = EvaluateNativeSphere(portal.stamp,world,light,owner.light,light.cleanCompiledRevision,
-                                           &owner,view,limits,domain.get(),row,evaluated,currentGui ? &rgb : nullptr)) {
+                                           &owner,view,limits,domain.get(),row,evaluated,currentGui ? &rgb : nullptr,
+                                           (needFixed || flashlight) ? &fixedRadiance : nullptr)) {
+        if (previewOwner(light)) fixtures.feedback.reason = error.reason;
         if (error.code == AdmissionCode::UnsupportedEntity ||
             error.code == AdmissionCode::UnsupportedMaterial ||
             error.code == AdmissionCode::SourceRevisionUnready) {
@@ -1522,9 +1617,51 @@ AdmissionError CaptureCompiledLights(idRenderWorldLocal &world, const renderView
         }
         return error;
       }
-      if (currentGui && BindWeaponGuiLight(light, rgb, *shading, *append, frame->weaponGuiLight))
+      if (flashlight) ApplyFlashlight(beam,light,fixedRadiance,shading,append,row);
+      const bool nativeActive = SphereActive(row);
+      // Edit exactly the view-selected native row, never a second light.
+      // Keep the original card-lighting decision independent of PT controls.
+      dynamic_light::effects::Settings preset;
+      if (!flashlight) {
+        const bool muzzle=!currentGui && !beam.effectsFrame.equipped.empty() && light.cleanWeaponLightPresented &&
+            owner.entityNumber==uint32_t(equipped->entityNumber) &&
+            (light.index==equipped->CleanMuzzleLightHandle(false) ||
+             light.index==equipped->CleanMuzzleLightHandle(true));
+        const std::string_view effectKey=muzzle ? std::string_view(beam.effectsFrame.equipped) :
+            std::string_view(light.cleanEffectKey.c_str());
+        if (!effectKey.empty()) {
+          preset=beam.effectsFrame.Observe(effectKey);
+          if (!dynamic_light::ApplyEffect(preset,row))
+            return fail(AdmissionCode::InvalidEvaluation,"Invalid PT dynamic light settings");
+        }
+      }
+      if (previewOwner(light)) {
+        auto &diag = fixtures.feedback;
+        diag.reason = "Light handle or owner no longer matches.";
+        diag.fixedPeak = *std::max_element(fixedRadiance.begin(),fixedRadiance.end());
+        diag.legacyPeak = *std::max_element(row.radiance.begin(),row.radiance.end());
+        diag.soundDriven = light.lightShader->UsesSoundExpressions();
+        diag.hasSound = light.parms.referenceSound != nullptr;
+        diag.inPortal = row.portalDepth >= 0;
+      }
+      if (owner.entityNumber < MAX_GENTITIES && !light.cleanWeaponLightPresented &&
+          gameLocal.spawnIds[owner.entityNumber] == owner.spawnId) {
+        const auto *entity = gameLocal.entities[owner.entityNumber];
+        if (entity && entity->IsType(idLight::Type)) {
+          const auto &source = *static_cast<const idLight *>(entity);
+          if (source.GetLightDefHandle() == light.index &&
+              !fixture::Apply(fixtures, source, light.parms, row, *frame, fixedRadiance))
+            return fail(AdmissionCode::InvalidEvaluation, "Invalid PT fixture transform or energy");
+        }
+      }
+      // The bound display projection replaces the fallback sphere. Start from
+      // its own native color so intensity is applied exactly once on either path.
+      if (currentGui && BindWeaponGuiLight(light, rgb, *shading, *append, frame->weaponGuiLight)) {
+        if (!dynamic_light::ApplyDisplay(preset,light.parms.lightRadius[0],frame->weaponGuiLight))
+          return fail(AdmissionCode::InvalidEvaluation,"Invalid PT weapon display light settings");
         continue;
-      if (cards && cards->hasLitGeometry && shading && append && SphereActive(row) &&
+      }
+      if (cards && cards->hasLitGeometry && shading && append && nativeActive &&
           row.portalDepth >= 0 && cards->lights.size() < SpectrumFrame::MaxLights) {
         bool overlaps = true;
         for (int axis=0;axis<3;++axis)
@@ -1540,6 +1677,16 @@ AdmissionError CaptureCompiledLights(idRenderWorldLocal &world, const renderView
       frame->eligible += SphereCurrentEligible(row);
       frame->rows.push_back(row);
     }
+    // Preserve native dense indices, including the weapon and paired panels.
+    // The extra cells occupy a separate slot range before placed effects.
+    for (const auto &cell : fixtures.extraRows) {
+      frame->eligible += SphereCurrentEligible(cell);
+      frame->rows.push_back(cell);
+    }
+    for (const auto &link : fixtures.links) {
+      const bool muted = fixture::MuteLinkedStock(*frame,link.slot,link.entity,link.replacement);
+      if (link.replacement == frame->previewRow) frame->previewMuted = muted;
+    }
     if (shading && append) {
       using Clock = std::chrono::steady_clock;
       const auto begin = effectUs ? Clock::now() : Clock::time_point{};
@@ -1550,6 +1697,8 @@ AdmissionError CaptureCompiledLights(idRenderWorldLocal &world, const renderView
     }
     if (world.cleanCompiledLightRevision != revision || NativeDeclEpoch121::Ready() != declarations)
       return fail(AdmissionCode::StaleCurrentRoot,"Compiled light inputs changed during joined capture");
+    dynamic_light::Report(beam);
+    fixture::FinishPreview(fixtures);
     out = std::move(frame);
     return {};
   } catch (const std::bad_alloc &) {

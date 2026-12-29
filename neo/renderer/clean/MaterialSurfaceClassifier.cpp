@@ -930,6 +930,11 @@ ClassifiedSurfaceMaterial MaterialSurfaceClassifier::ClassifyUncached(const idMa
     if (out.coverage && out.diffuse) {
       out.surfaceClass = SurfaceClass::Cutout;
       out.alphaCutoff = alphaCutoff;
+      // Perforated interaction surfaces, including nonsolid grilles. Never
+      // promote translucent cards, particle deforms, decals or inferred masks.
+      out.structuralCutout = coverage == MC_PERFORATED && sort == SS_OPAQUE &&
+          !isDecal && material->Deform() == DFRM_NONE && out.alphaTestStage >= 0 &&
+          out.alphaTestStage == out.coverageStage && out.diffuseStage >= 0;
       out.frontCutout = (!material->ShouldCreateBackSides() &&
                          material->GetCullType() == CT_FRONT_SIDED);
       return out;

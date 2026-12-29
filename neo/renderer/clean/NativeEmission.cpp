@@ -30,6 +30,7 @@ uint64_t Signature(const OwnedNativeRoot &root,const PreparedStaticWorld &prepar
       for(const float *r:{p.instance.transform.row0,p.instance.transform.row1,p.instance.transform.row2})for(unsigned c=0;c<4;++c)Hash(h,Bits(r[c]));
     for(const auto &e:p.opaqueSurfaces)if(e.emission || (e.emissionEnabled && e.emissionRevision.Valid())) {
       Hash(h,e.ordinal);Hash(h,e.emissionStage);Hash(h,e.emissionEnabled);Hash(h,e.emissionLightCandidate);
+      Hash(h,e.emissionStageRow);Hash(h,e.singleStageRow);Hash(h,e.emissionRepeat);
       Hash(h,e.hasPrimaryUv);for(float f:e.primaryUvMatrix)Hash(h,Bits(f));
       Hash(h,e.emissionRevision.identity);Hash(h,e.emissionRevision.revision);
       for(float c:e.emissionColor)Hash(h,Bits(c));
@@ -157,6 +158,9 @@ bool BuildRigidEmissionTriangle(const RigidEmissionTriangle &local, const gpu::A
   out.surface = local.surface;
   out.primitive = local.primitive;
   out.rigid = true;
+  out.editorMaterialKey = local.editorMaterialKey;
+  out.panelStages = local.panelStages;
+  out.emissionRepeat = local.emissionRepeat;
   const bool packed = PackTriangle(out, points, uv, color.data(), luminance, local.material,
                       local.stableMaterial, custom, local.canonical, local.texture,
                       local.width, local.height, local.reverseNormal, true);
@@ -247,6 +251,9 @@ AdmissionError PrepareNativeEmission(const OwnedNativeRoot &root,const PreparedS
           if(next->triangles.size()>=root.emission.triangles)return fail(AdmissionCode::CapacityExceeded,"Explicit emissive triangle capacity exhausted",next->triangles.size()+1,root.emission.triangles);
           if(bytes>byteLimit || sizeof(EmissionTriangle)>byteLimit-bytes)return fail(AdmissionCode::CapacityExceeded,"Emission triangle CPU payload capacity exhausted",bytes,byteLimit);
           EmissionTriangle e;e.owner=p.instance.handle;e.source=p.instance.source;e.surface=range.ordinal;e.primitive=t;
+          e.editorMaterialKey=uint16_t(response[25]>>16);
+          e.panelStages=em->singleStageRow?1:0;
+          e.emissionRepeat=em->emissionRepeat;
           Point points[3];std::array<float,2> uv[3];
           for(unsigned corner=0;corner<3;++corner) {
             const uint32_t index=g.indices.at(range.firstIndex+t*3+corner);const auto &v=g.vertices.at(index);

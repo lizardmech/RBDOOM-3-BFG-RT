@@ -109,6 +109,8 @@ def main():
     parser.add_argument("--fps", nargs="?", const=1, default=0, type=int, choices=(0, 1, 2, 3),
                         help="Select the engine FPS display (bare --fps uses 1, 2 adds PT and CPU/GPU stats)")
     parser.add_argument("--smoke", action="store_true", help="Use a bounded run with an isolated console log")
+    parser.add_argument("--hd-models", action="store_true",
+                        help="Reserve larger unified skinned mesh pools for high-detail MD5 models")
     parser.add_argument("--warm-timing", action="store_true", help="Enable warm steady-state CPU timing telemetry")
     parser.add_argument("--extra-cmd", action="append", default=[], help="Extra Doom '+' command to append after +map")
     opts = parser.parse_args()
@@ -131,7 +133,11 @@ def main():
     settings = (SETTINGS / "Enpro.cfg").read_text(encoding="ascii")
     scene = json.loads((SETTINGS / "Enpro.json").read_bytes())
     scene["shader_directory"] = (RUNTIME / "shaders").as_posix()
-    config.update(memory_guard=owned.MemoryGuard.policy(), missing=missing,
+    if opts.hd_models:
+        # Per-pose output, repeated triangle work and unique metadata are independent.
+        scene.update(json.loads((SETTINGS / "HdModels.json").read_bytes()))
+    md5_limits = {k: v for k, v in scene.items() if k.startswith("gpu_md5_")}
+    config.update(md5_limits=md5_limits, memory_guard=owned.MemoryGuard.policy(), missing=missing,
                   fps=opts.fps, capture_key="F10")
     if not opts.launch:
         print(json.dumps(config, indent=2))
@@ -165,6 +171,7 @@ def main():
                 break
     result = owned.run_owned(config["argv"], config["cwd"], stdout, stderr, logs, env=env)
     receipt = sessions / (run.name + ".json")
+    result["md5_limits"] = md5_limits
     atomic_write(receipt, json.dumps(result, indent=2) + "\n")
     print(f"Session receipt {receipt}", flush=True)
     if result.get("wrapper_error"):

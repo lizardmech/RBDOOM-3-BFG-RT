@@ -1437,7 +1437,10 @@ static AdmissionError PrepareStaticWorldImpl(
              ++triangle) {
           uint32_t source = uint32_t(result->facts.size());
           const uint32_t canonical=(mergedRigid || mergedSkinVertices)?source-firstTriangle:source;
-          const uint32_t triangleClass=((mergedRigid || mergedSkinVertices)?1u:0u) | (frontCutout?gpu::CompiledFrontCutout:0u);
+          const uint32_t triangleClass=((mergedRigid || mergedSkinVertices)?1u:0u) |
+              (frontCutout?gpu::CompiledFrontCutout:0u) |
+              (p.nativeStaticArea && isCutoutSurface && ordinary && ordinary->cutoutShadow
+                  ? gpu::CompiledCutoutShadow : 0u);
           result->facts.push_back({material, stable, triangleClass, canonical});
           result->policies.push_back({material, triangleClass, candidateFlags, canonical});
         }
@@ -2036,7 +2039,7 @@ static bool StaticPreparationMatchesImpl(const OwnedNativeRoot &root,
       for (size_t s = 0; s < p.opaqueSurfaces.size(); ++s) {
         const auto &now = p.opaqueSurfaces[s], &before = q.opaqueSurfaces[s];
         if (now.ordinal != before.ordinal || now.frontCutout != before.frontCutout ||
-            now.noEmitterShadow != before.noEmitterShadow ||
+            now.noEmitterShadow != before.noEmitterShadow || now.cutoutShadow != before.cutoutShadow ||
             !(now.emissionRevision == before.emissionRevision) ||
             now.emissionStage != before.emissionStage ||
             now.emissionEnabled != before.emissionEnabled ||

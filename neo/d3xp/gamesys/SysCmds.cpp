@@ -33,6 +33,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "../Game_local.h"
 
 #include "../tools/imgui/afeditor/AfEditor.h"
+#include "../../tools/imgui/lighteditor/LightEditor.h"
 
 /*
 ==================
@@ -2732,9 +2733,17 @@ void Cmd_TestId_f( const idCmdArgs& args )
 // RB begin
 void Cmd_EditLights_f( const idCmdArgs& args )
 {
+	const bool pt = cvarSystem->GetCVarBool( "r_pt" );
+	if( pt && g_editEntityMode.GetInteger() == 1 && args.Argc() == 2 && !idStr::Icmp( args.Argv( 1 ), "find" ) )
+	{
+		// Never discard an active dialog or toggle noclip just to reopen the list.
+		ImGuiTools::LightEditor::Instance().ShowFinder( true );
+		return;
+	}
 	if( g_editEntityMode.GetInteger() != 1 )
 	{
 		g_editEntityMode.SetInteger( 1 );
+		if( pt ) ImGuiTools::LightEditor::Instance().ShowFinder( true );
 
 		// turn off com_smp multithreading so we can load and check light textures on main thread
 		com_editors |= EDITOR_LIGHT;
@@ -2743,6 +2752,9 @@ void Cmd_EditLights_f( const idCmdArgs& args )
 	{
 		g_editEntityMode.SetInteger( 0 );
 
+		// The ImGui render hook stops running when the editor is toggled off.
+		ImGuiTools::LightEditor::Instance().ShowFinder( false );
+		ImGuiTools::LightEditor::Instance().ShowIt( false );
 		com_editors &= ~EDITOR_LIGHT;
 
 		// turn off light debug drawing in the render backend

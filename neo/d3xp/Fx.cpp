@@ -30,6 +30,7 @@ If you have questions concerning this license or the applicable additional terms
 #pragma hdrstop
 
 #include "Game_local.h"
+#include "../renderer/clean/NativeWorldAdmission.h"
 
 /*
 ===============================================================================
@@ -123,6 +124,7 @@ void idEntityFx::Restore( idRestoreGame* savefile )
 		{
 			savefile->ReadRenderLight( actions[i].renderLight );
 			actions[i].lightDefHandle = gameRenderWorld->AddLightDef( &actions[i].renderLight );
+			renderer_clean::NativeEffectLightCreated( actions[i].lightDefHandle, "fx", EffectName() );
 		}
 		else
 		{
@@ -496,6 +498,7 @@ void idEntityFx::Run( int time )
 							useAction->renderLight.noShadows = true;
 						}
 						useAction->lightDefHandle = gameRenderWorld->AddLightDef( &useAction->renderLight );
+						renderer_clean::NativeEffectLightCreated( useAction->lightDefHandle, "fx", EffectName() );
 					}
 					if( fxaction.noshadows )
 					{

@@ -62,6 +62,30 @@ inline bool Components(const std::string &s, bool absolute) {
   }
   return true;
 }
+// Exact destinations for atomic replacement in the private PT editor profile.
+// Keep the renderer map-key grammar and the filesystem allowlist in sync.
+inline bool FixtureMapKey(const std::string &key) {
+  return !key.empty() && key.size() <= 180 && key.back() != '/' &&
+      key.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-/") == std::string::npos &&
+      Components(key, false);
+}
+inline bool PtIndexRename(const std::string &base, const std::string &from, const std::string &to) {
+  if (base != "fs_savepath") return false;
+  if (to != "pt/materials/edits.txt" && to != "pt/materials/packages.txt" &&
+      to != "pt/lights/presets.txt" && to != "pt/lights/dynamic.txt" && to != "pt/lights/effects.txt") {
+    const std::string prefix = "pt/lights/";
+    if (to.size() <= prefix.size()+3 || to.compare(0,prefix.size(),prefix) != 0 ||
+        to.compare(to.size()-3,3,".v1") != 0 ||
+        !FixtureMapKey(to.substr(prefix.size(),to.size()-prefix.size()-3))) return false;
+  }
+  const auto sibling = to + ".tmp-";
+  if (from.compare(0,sibling.size(),sibling) != 0) return false;
+  const auto digits = from.substr(sibling.size());
+  const auto dash = digits.find('-');
+  return dash != std::string::npos && dash > 0 && dash+1 < digits.size() &&
+      digits.find('-',dash+1) == std::string::npos &&
+      digits.find_first_not_of("0123456789-") == std::string::npos;
+}
 inline bool Physical(const std::string &path) {
   std::filesystem::path current;
   for (const auto &part : std::filesystem::path(path)) {

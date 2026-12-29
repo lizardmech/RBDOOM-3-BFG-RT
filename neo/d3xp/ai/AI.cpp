@@ -30,6 +30,7 @@ If you have questions concerning this license or the applicable additional terms
 #pragma hdrstop
 
 #include "../Game_local.h"
+#include "../../renderer/clean/NativeWorldAdmission.h"
 
 static const char* moveCommandString[ NUM_MOVE_COMMANDS ] =
 {
@@ -5327,6 +5328,7 @@ void idAI::TriggerWeaponEffects( const idVec3& muzzle )
 			else
 			{
 				worldMuzzleFlashHandle = gameRenderWorld->AddLightDef( &worldMuzzleFlash );
+				renderer_clean::NativeEffectLightCreated( worldMuzzleFlashHandle, "ai_muzzle", GetEntityDefName() );
 			}
 			muzzleFlashEnd = gameLocal.time + flashTime;
 			UpdateVisuals();

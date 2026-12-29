@@ -409,7 +409,10 @@ inline const std::vector<OfflineInterface> OfflineInterfaces = {
 {0,2,112,0,"ssbos","StructuredBuffer","_19","",true,false},
 {0,3,0,0,"separate_images","gRcpBestDirect","texture2D","",false,false},
 {0,4,0,0,"images","gRcpSecondBestOutput","uimage2D","rg32ui",false,false},
+{0,5,0,0,"separate_samplers","gUpt04MaterialSampler","sampler","",false,false},
+{1,0,0,0,"separate_images","gUpt04MaterialTextures","texture2D","",false,true},
 {2,256,0,0,"separate_images","gUptReceiverCommon","utexture2DArray","",false,false},
+{2,261,0,0,"separate_images","gUptReceiverIdentity","utexture2DArray","",false,false},
 }},
 {"primary", {
 {0,0,0,0,"acceleration_structures","gUptPrimaryScene","accelerationStructureNV","",false,false},

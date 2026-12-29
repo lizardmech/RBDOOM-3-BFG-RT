@@ -12,6 +12,9 @@ import upt04_material_emission;
 import upt04_material_alpha_clip;
 import upt_secondary_metadata;
 import upt_skin_exit;
+#if UPT_COMPILED_DECALS
+import upt_material_override;
+#endif
 
 struct UptCandidateCounts {uint version,routeCount,materialCount,generation;uint4 policyCount;};
 [[vk::binding(576,4)]] ConstantBuffer<UptCandidateCounts> gUptCandidate;
@@ -261,6 +264,24 @@ public bool UptCandidateIgnores(uint ordinal,uint geometry,uint hardwarePrimitiv
 #else
     if(!UptCandidateResolve(ordinal,geometry,hardwarePrimitive,candidate.instanceId,candidate.primitiveId,gUpt04Control.materialCount,receipt))return false;
 #endif
+    // Only direct emitter visibility through certified world/rigid masks.
+    // Keep original sidedness for camera, scatter and geometric reconnects.
+    if (visibility && emitterShadow && (receipt.triangleClass & kUptCompiledCutoutShadow) != 0u &&
+        (receipt.flags & kUpt04AlphaClipTest) != 0u && (receipt.pool == 0u || receipt.pool == 2u)) {
+        uint mode = 0u;
+#if UPT_COMPILED_DECALS
+        if (UptHasCutoutShadowEdits() && receipt.materialIndex < gUptScene.responseCount)
+            mode = UptCutoutShadowMode(gUptSceneResponses[receipt.materialIndex].classification0 >> 16u);
+#endif
+        if (mode == 2u) return true; // Disabled
+        if (mode == 0u) {
+            // Auto: override native noShadows and winding only. Still test
+            // coverage even if the map has no static alpha-tested surfaces.
+            receipt.flags &= ~0x80000000u;
+            receipt.triangleClass &= ~kUptCompiledFrontCutout;
+            alpha = true;
+        } // Native keeps both original tests below.
+    }
 #if UPT_COMPILED_FRONT_CUTOUT
     if(UptCompiledFrontCutoutRejects(receipt.triangleClass,candidate.frontFace!=0u))return true;
 #endif

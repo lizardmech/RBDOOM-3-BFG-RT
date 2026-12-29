@@ -565,9 +565,9 @@ std::shared_ptr<const SkinnedVariantEntry> SkinnedModelCache::GetOrBuildVariant(
     }
   }
 
-  entry->primaryFacts.reserve(totalPrims);
-  entry->candidatePolicies.reserve(totalPrims);
-  entry->routeTriangles.reserve(size_t(totalPrims) * 9u);
+  entry->triangles.primaryFacts.reserve(totalPrims);
+  entry->triangles.candidatePolicies.reserve(totalPrims);
+  entry->triangles.routeTriangles.reserve(size_t(totalPrims) * 9u);
 
   std::vector<gpu::DecalReceiverRange> eyeReceivers;
   uint32_t localPrim = 0;
@@ -584,18 +584,18 @@ std::shared_ptr<const SkinnedVariantEntry> SkinnedModelCache::GetOrBuildVariant(
         eyeReceivers.push_back(range);
     }
     for (uint32_t t = 0; t < surfPrims; ++t, ++localPrim) {
-      entry->primaryFacts.push_back({s.materialIndex, s.stableMaterialId, s.triangleClass, localPrim});
-      entry->candidatePolicies.push_back({s.materialIndex, s.triangleClass | (fans.empty() ? 0u : fans[t]),
+      entry->triangles.primaryFacts.push_back({s.materialIndex, s.stableMaterialId, s.triangleClass, localPrim});
+      entry->triangles.candidatePolicies.push_back({s.materialIndex, s.triangleClass | (fans.empty() ? 0u : fans[t]),
                                           s.candidateFlags, localPrim});
-      entry->routeTriangles.push_back(localPrim);
-      entry->routeTriangles.push_back(UINT32_MAX);
-      entry->routeTriangles.push_back(s.stableMaterialId);
-      entry->routeTriangles.push_back(s.materialIndex);
-      entry->routeTriangles.push_back(s.triangleClass);
-      entry->routeTriangles.push_back(0u);
-      entry->routeTriangles.push_back(0u);
-      entry->routeTriangles.push_back(0u);
-      entry->routeTriangles.push_back(0u);
+      entry->triangles.routeTriangles.push_back(localPrim);
+      entry->triangles.routeTriangles.push_back(UINT32_MAX);
+      entry->triangles.routeTriangles.push_back(s.stableMaterialId);
+      entry->triangles.routeTriangles.push_back(s.materialIndex);
+      entry->triangles.routeTriangles.push_back(s.triangleClass);
+      entry->triangles.routeTriangles.push_back(0u);
+      entry->triangles.routeTriangles.push_back(0u);
+      entry->triangles.routeTriangles.push_back(0u);
+      entry->triangles.routeTriangles.push_back(0u);
     }
   }
 
@@ -694,6 +694,7 @@ void SparseSkinnedEntityTable::Reset() {
   slotsRetired_ = 0;
   warnedSlotsFull_ = false;
   warnedOutputFull_ = false;
+  warnedTrianglesFull_ = false;
   entities_.clear();
   liveHandles_.clear();
   pendingDeactivations_.clear();
@@ -942,7 +943,6 @@ std::shared_ptr<const UnifiedSkinnedFrameUpdate> SparseSkinnedEntityTable::Build
   update->currentJoints.reserve(expected);
   update->previousJoints.reserve(expected);
 
-  uint32_t totalTriangles = 0;
   uint32_t totalDispatches = 0;
 
   // Aligned scratch for SIMD TransformJoints inside idRenderModelMD5::CleanSkinMatrices.
@@ -1048,8 +1048,20 @@ std::shared_ptr<const UnifiedSkinnedFrameUpdate> SparseSkinnedEntityTable::Build
     const uint32_t jointCount = uint32_t(parms.numJoints);
     const uint32_t paddedJoints = uint32_t(SIMD_ROUND_JOINTS(int(jointCount)));
     if (paddedJoints > limits.maxJoints - uint32_t(update->currentJoints.size()) ||
-        variant->primitiveCount > limits.maxActiveTriangles - totalTriangles ||
         uint32_t(variant->dispatchSpans.size()) > limits.maxDispatches - totalDispatches) {
+      DeactivateRecord(rec, update->deactivatedSlots);
+      continue;
+    }
+
+    uint32_t metadataBase = 0;
+    if (!update->triangles.Plan(&variant->triangles, variant->primitiveCount,
+                                limits.maxActiveTriangles, limits.maxMetadataTriangles, metadataBase)) {
+      if (!warnedTrianglesFull_) {
+        warnedTrianglesFull_ = true;
+        common->Warning("MD5 triangle capacity reached: active %u/%u, metadata %u/%u, requested %u",
+                        update->triangles.instanceTriangles, limits.maxActiveTriangles,
+                        update->triangles.extent, limits.maxMetadataTriangles, variant->primitiveCount);
+      }
       DeactivateRecord(rec, update->deactivatedSlots);
       continue;
     }
@@ -1209,12 +1221,14 @@ std::shared_ptr<const UnifiedSkinnedFrameUpdate> SparseSkinnedEntityTable::Build
         active.eyePlanes.push_back(PoseEyePlanes(eye, dstJoints, parms, view, float(view.time[tg]) * 0.001f));
       }
     }
+    active.metadataBase = metadataBase;
     active.variant = variant;
     if (def->overlays && !isViewmodel && !reflectionOnly && !variant->overlayReceivers.empty())
       update->overlaySlots.push_back(uint32_t(update->activeSlots.size()));
     update->activeSlots.push_back(std::move(active));
 
-    totalTriangles += variant->primitiveCount;
+    // Alias the existing immutable cache owner. No new allocation or geometry copy.
+    update->triangles.Include({variant, &variant->triangles}, metadataBase, variant->primitiveCount);
     totalDispatches += uint32_t(variant->dispatchSpans.size());
 
     rec.publishedActive = true;
@@ -1233,7 +1247,6 @@ std::shared_ptr<const UnifiedSkinnedFrameUpdate> SparseSkinnedEntityTable::Build
   update->bindVertexHighwater = cache.BindVertexHighwater();
   update->bindIndexHighwater = cache.BindIndexHighwater();
   update->outputVertexHighwater = outputHighwater_;
-  update->activeTriangleCount = totalTriangles;
   update->activeDispatchCount = totalDispatches;
   lastJointCount_ = uint32_t(update->currentJoints.size());
   return update;

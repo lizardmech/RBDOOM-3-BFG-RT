@@ -37,12 +37,18 @@ struct RigidEmissionTriangle {
   bool usesEntityRgb=false;
   uint32_t conditionalBinding=gpu::Absent;
   bool layered=false;
+  bool emissionRepeat=false;
+  uint8_t panelStages=0; // Certified image lanes in a layered emitter row.
+  uint16_t editorMaterialKey=0;
 };
 struct EmissionTriangle {
   InstanceHandle owner;
   SourceKey source;
   uint32_t surface=0, primitive=0;
   bool rigid=false;
+  bool emissionRepeat=false;
+  uint8_t panelStages=0; // Certified image lanes in a layered emitter row.
+  uint16_t editorMaterialKey=0;
   SphereLightRecord record{}; // Exact retained 112-byte unified light record.
   std::array<uint32_t,36> replay{}; // Retained 144-byte source triangle.
   std::array<uint32_t,16> geometry{}; // Retained 64-byte canonical geometry.

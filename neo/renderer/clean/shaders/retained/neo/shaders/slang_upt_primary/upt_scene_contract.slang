@@ -3,6 +3,8 @@
 
 // Mirrors gpu::CompiledFrontCutout in both immutable triangle-class words.
 public static const uint kUptCompiledFrontCutout=0x20000000u;
+// Triangle class only. Never a response or candidate material flag.
+public static const uint kUptCompiledCutoutShadow=0x40000000u;
 
 #if UPT_COMPILED_FRONT_CUTOUT
 // Compiled PROC ranges preserve native clockwise triangle order. In the current

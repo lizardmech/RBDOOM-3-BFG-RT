@@ -50,15 +50,13 @@ public:
     std::vector<uint8_t> activeMask;
     std::vector<Md5Dispatch176> dispatches;
     Words routeHeaders;
-    std::vector<gpu::TriangleFact> primaryFactsCpu;
-    std::vector<uint32_t> routeTrianglesCpu;
-    std::vector<gpu::CandidatePolicy> candidatePoliciesCpu;
+    SkinnedTriangleResidency metadata;
     std::vector<std::shared_ptr<Md5Blas>> recordedBlases;
 
     uint32_t extent = 0;
     uint32_t previousExtent = 0;
     uint32_t activeInstances = 0;
-    uint32_t activeTriangles = 0;
+    uint64_t metadataUploadBytes = 0;
     uint32_t maxDispatchVertices = 0;
     uint32_t builds = 0;
     uint32_t updates = 0;
@@ -106,10 +104,19 @@ public:
       : context(ctx), limits(arenaLimits) {
     Check(limits.maxBindVertices && limits.maxBindIndices && limits.maxOutputVertices &&
               limits.maxSlots && limits.maxDispatches && limits.maxJoints &&
-              limits.maxActiveTriangles && limits.maxGpuBytes && flightCount,
+              limits.maxActiveTriangles && limits.maxMetadataTriangles && limits.maxGpuBytes && flightCount,
           "UnifiedSkinnedGpu requires explicit bounded capacities");
 
     const gpu::CompactPool basePool = MakeLayout(limits.maxOutputVertices, 0, 0);
+
+    // Reject an undersized profile before allocating any of the large HD buffers.
+    // Keep the device-aligned requirement and live BLAS checks below as well.
+    const uint64_t sharedBytes = uint64_t(limits.maxBindVertices) * 112 + uint64_t(limits.maxBindIndices) * 4;
+    const uint64_t flightBytes = basePool.bytes + uint64_t(limits.maxOutputVertices) * 48 +
+        128 + 512 + uint64_t(limits.maxJoints) * 96 + uint64_t(limits.maxDispatches) * 176 +
+        uint64_t(limits.maxSlots) * 80 + uint64_t(limits.maxMetadataTriangles) * SkinnedTriangleData::BytesPerTriangle;
+    Check(sharedBytes <= limits.maxGpuBytes && flightBytes <= (limits.maxGpuBytes - sharedBytes) / flightCount,
+          "UnifiedSkinnedGpu profile cannot hold fixed buffers before BLAS allocation");
 
     auto makeBuffer = [&](const char *name, uint64_t bytes, uint32_t stride = 0, bool asInput = false) {
       Check(bytes <= context.properties.limits.maxStorageBufferRange,
@@ -179,9 +186,9 @@ public:
       s->previousJoints = makeBuffer("unified MD5 previous joint48", uint64_t(limits.maxJoints) * 48, 48);
       s->dispatch = makeBuffer("unified MD5 dispatch176", uint64_t(limits.maxDispatches) * 176, 176);
       s->route = makeBuffer("unified MD5 route80", uint64_t(limits.maxSlots) * 80);
-      s->primaryFacts = makeBuffer("unified MD5 primary triangle16", uint64_t(limits.maxActiveTriangles) * sizeof(gpu::TriangleFact));
-      s->triangles = makeBuffer("unified MD5 triangle36", uint64_t(limits.maxActiveTriangles) * 36);
-      s->policy = makeBuffer("unified MD5 candidate policy16", uint64_t(limits.maxActiveTriangles) * 16);
+      s->primaryFacts = makeBuffer("unified MD5 primary triangle16", uint64_t(limits.maxMetadataTriangles) * sizeof(gpu::TriangleFact));
+      s->triangles = makeBuffer("unified MD5 triangle36", uint64_t(limits.maxMetadataTriangles) * 36);
+      s->policy = makeBuffer("unified MD5 candidate policy16", uint64_t(limits.maxMetadataTriangles) * 16);
 
       nvrhi::BindingSetDesc bs;
       bs.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, bindBuffer))
@@ -270,14 +277,14 @@ public:
     std::fill(s.activeMask.begin(), s.activeMask.end(), 0);
     s.dispatches.clear();
     s.routeHeaders.clear();
-    s.primaryFactsCpu.clear();
-    s.routeTrianglesCpu.clear();
-    s.candidatePoliciesCpu.clear();
     s.recordedBlases.clear();
     s.extent = update.outputVertexHighwater;
     s.previousExtent = 0;
     s.activeInstances = uint32_t(update.activeSlots.size());
-    s.activeTriangles = 0;
+    s.metadataUploadBytes = 0;
+    Check(update.triangles.extent <= limits.maxMetadataTriangles &&
+              update.triangles.instanceTriangles <= limits.maxActiveTriangles,
+          "UnifiedSkinnedGpu triangle packet exceeds capacity");
     s.maxDispatchVertices = 0;
     s.builds = 0;
     s.updates = 0;
@@ -301,9 +308,6 @@ public:
 
     const uint32_t activeCount = uint32_t(update.activeSlots.size());
     s.routeHeaders.assign(size_t(std::max(1u, activeCount)) * 20u, 0u);
-    s.primaryFactsCpu.reserve(update.activeTriangleCount);
-    s.routeTrianglesCpu.reserve(size_t(update.activeTriangleCount) * 9u);
-    s.candidatePoliciesCpu.reserve(update.activeTriangleCount);
     s.recordedBlases.reserve(activeCount);
 
     std::vector<std::shared_ptr<void>> owners;
@@ -318,7 +322,10 @@ public:
       const uint32_t firstGeom = skinGeomBase + inst.slotIndex * 2u;
       const uint32_t split = var.firstCutoutIndex;
       const uint32_t geomCount = split ? 2u : 1u;
-      const uint32_t firstTriangle = s.activeTriangles;
+      const uint32_t firstTriangle = inst.metadataBase;
+      Check(firstTriangle <= update.triangles.extent &&
+                var.primitiveCount <= update.triangles.extent - firstTriangle,
+            "UnifiedSkinnedGpu instance references invalid triangle range");
       const uint32_t customId = 2u + rigidCount + denseIdx;
 
       if (inst.continuous) {
@@ -407,15 +414,6 @@ public:
       header[16] = uint32_t(rootStamp >> 32);
       header[17] = activeCount;
 
-      // Append pre-built variant triangle tables
-      s.primaryFactsCpu.insert(s.primaryFactsCpu.end(),
-                               var.primaryFacts.begin(), var.primaryFacts.end());
-      s.candidatePoliciesCpu.insert(s.candidatePoliciesCpu.end(),
-                                    var.candidatePolicies.begin(), var.candidatePolicies.end());
-      s.routeTrianglesCpu.insert(s.routeTrianglesCpu.end(),
-                                 var.routeTriangles.begin(), var.routeTriangles.end());
-      s.activeTriangles += var.primitiveCount;
-
       // Compute skinning dispatch record(s)
       for (const auto &span : var.dispatchSpans) {
         Md5Dispatch176 d{};
@@ -502,7 +500,7 @@ public:
     }
 
     for (uint32_t i = 0; i < activeCount; ++i) {
-      s.routeHeaders[size_t(i) * 20u + 18u] = s.activeTriangles;
+      s.routeHeaders[size_t(i) * 20u + 18u] = update.triangles.extent;
       s.routeHeaders[size_t(i) * 20u + 19u] = s.previousExtent;
     }
 
@@ -513,7 +511,7 @@ public:
     scene.deformationOwners = std::move(owners);
     scene.skinPool = s.pool;
     scene.skinCount = activeCount;
-    scene.skinTriangles = s.activeTriangles;
+    scene.skinTriangles = update.triangles.extent;
     scene.skinRigidCount = rigidCount;
     scene.skinIndices = update.bindIndexHighwater;
 
@@ -532,9 +530,17 @@ public:
     upload(s.previousJoints, update.previousJoints.data(), update.previousJoints.size() * sizeof(gpu::Affine));
     upload(s.dispatch, s.dispatches.data(), s.dispatches.size() * sizeof(Md5Dispatch176));
     upload(s.route, s.routeHeaders.data(), size_t(std::max(1u, activeCount)) * 80u);
-    upload(s.primaryFacts, s.primaryFactsCpu.data(), s.primaryFactsCpu.size() * sizeof(gpu::TriangleFact));
-    upload(s.triangles, s.routeTrianglesCpu.data(), s.routeTrianglesCpu.size() * sizeof(uint32_t));
-    upload(s.policy, s.candidatePoliciesCpu.data(), s.candidatePoliciesCpu.size() * sizeof(gpu::CandidatePolicy));
+    // The same immutable variant may appear on many independently posed slots.
+    // Upload directly into the retired flight's dense tables, once per changed range.
+    s.metadata.Record(update.triangles, [&](const SkinnedTriangleLayout::Range &range) {
+      const bool valid = range.Upload(update.triangles.extent, s.primaryFacts, s.triangles, s.policy,
+          [&](const nvrhi::BufferHandle &dst, const void *src, size_t bytes, size_t offset) {
+            cmd->writeBuffer(dst, src, bytes, offset);
+            s.metadataUploadBytes += bytes;
+          });
+      Check(valid, "UnifiedSkinnedGpu inconsistent variant triangle data");
+    });
+    s.uploadBytes += s.metadataUploadBytes;
 
     if (s.dispatches.empty() || s.recordedBlases.empty()) return;
 
@@ -598,6 +604,7 @@ public:
   void Submitted(uint32_t flightSlot, uint32_t nextBindVertices, uint32_t nextBindIndices) {
     bindVertexHighwater = std::max(bindVertexHighwater, nextBindVertices);
     bindIndexHighwater = std::max(bindIndexHighwater, nextBindIndices);
+    flights.at(flightSlot)->metadata.Submitted();
     for (auto &mesh : flights.at(flightSlot)->recordedBlases) {
       mesh->built = true;
     }

@@ -158,6 +158,32 @@ void checkScreenEndpoint()
                 Upt04EvaluatePreparedDirectProbe(m,wet.ns,float3(1)).weightedContribution.r));
         }
     }
+    // A compressed inverse splat, a near-neutral block, a neutral mask,
+    // ordinary multiply, and an inverse with a scripted tint.
+    for (uint j=0; j<5; ++j) {
+        float3 base=float3(.08);
+        float3 f0=float3(.04);
+        float rough=.7;
+        float3 rgb=j==0 ? float3(197,215,222)/255.0 :
+                   j==1 ? float3(206,207,207)/255.0 :
+                   j==2 ? float3(.8) : float3(.5,1,1);
+        float3 tint=j==4 ? float3(.5,1,1) : float3(1);
+        float coat=UptLiquidPoolResponse(float4(rgb,1),false,tint,j!=3,1.0,base,f0,rough);
+        result[25+j]=asuint(float4(base,coat));
+    }
+    // A partial blue-on-black splat on a rough conductor must retain
+    // substrate reflection until the pigment actually reaches the core.
+    for (uint k=0; k<6; ++k) {
+        const float coverage=k==0 ? .10 : k==1 ? .35 : k==2 ? .50 :
+                             k==3 ? .80 : k==4 ? 1.0 : .35;
+        float3 base=float3(0);
+        float3 f0=float3(.8);
+        float rough=.6;
+        float coat=UptLiquidPoolResponse(float4(.6,1,1,1)*coverage,false,
+            float3(1),k!=5,coverage,base,f0,rough);
+        result[30+k]=asuint(float4(f0.r,rough,coat,
+            float(RcpMirrorEligible(rough,0u,f0))));
+    }
 }
 """
 
@@ -242,7 +268,7 @@ def verify(library, layout):
     constant("gUptScene", {"instanceCount": (1,), "currentTransformCount": (1,)})
     owner = bind("gUptSceneInstances",struct.pack("16I",0,1,0,0,2,2,0,0,0,0,0,0,0x80000001,0,0,0),1)
     stages = bind("gUptSceneDynamicStages", struct.pack("4f32x4I",0.25,0.5,0.75,1,5,0,0,0),1)
-    result = bind("result", bytes(400), 25)
+    result = bind("result", bytes(36*16), 36)
 
     def run():
         library.checkScreenEndpoint_Thread((ctypes.c_uint32 * 6)(), None, ctypes.byref(globals_))
@@ -254,21 +280,47 @@ def verify(library, layout):
         options = 16384 | 512 | (0x00800000 if simplified else 0)
         constant("gRcpSettings", {"depth": (2,), "options": (options,)})
         run()
-        # Compressed inverse pigment transmits the authored red fraction.
-        # The extra pigment return survives zero diffuse on a metal receiver.
-        film = list(struct.iter_unpack("4f", result.raw[240:400]))
+        # Complement and tint in artwork space, then return linear light even
+        # over a substrate with no diffuse component.
+        def linear(c):
+            return c/12.92 if c <= .04045 else ((c+.055)/1.055)**2.4
+        film = list(struct.iter_unpack("4f", result.raw[240:576]))
         def close(row, target):
             assert all(abs(a-b) < 1e-6 for a,b in zip(film[row], target)), film[row]
         close(0, (.04,.04,.04,0))
         close(2, (.04,.04,.04,0))
-        scatter = .30*(1-1/1024)
-        close(1, (.5*(1-161/255)+scatter,.5/1024,.5/1024,1))
+        scatter = linear(.30*(1-1/1024))
+        floor = linear(1/1024)
+        close(1, (.5*linear(1-161/255)+scatter,.5*floor,.5*floor,1))
         close(3, (scatter,0,0,1))
-        close(4, (.42,.22,.12,.30))
-        close(5, (.175*scatter,0,0,.5))
+        t = .175/.8
+        rim = t*t*(3-2*t)
+        close(4, tuple(v+(.04-v)*rim for v in (.8,.4,.2)) + (.6*(1-rim),))
+        close(5, (.175*scatter,0,0,rim))
         close(6, (.8,.4,.2,.6))
         close(7, (0,0,0,0))
         close(8, (.07,.07,.07,float(not simplified)))
+        # A representative splat16 texel with a small green component.
+        peak = .30*222/255
+        close(10, (.08*linear(58/255)+linear(peak),
+                   .08*linear(40/255)+linear(peak*7/25), .08*linear(33/255), 1))
+        assert film[10][0] > film[10][1] > film[10][2] > 0
+        assert max(film[11][:3])-min(film[11][:3]) < .002
+        close(12, (.08*linear(.2),)*3+(1,))
+        # The multiply path already decoded its inputs and retains its
+        # original green/blue pigment contribution on this cyan sample.
+        cyan = .08 + .30*(1-linear(.5))
+        close(13, (.08*linear(.5),cyan,cyan,1))
+        close(14, (.08*linear(.75)+scatter,.08*floor,.08*floor,1))
+        # Thin edge, old full-coat threshold and half coverage. A
+        # conductor should retain more of its own lobe toward the edge.
+        assert .8 > film[15][0] > film[16][0] > film[17][0] > .04
+        assert .6 > film[15][1] > film[16][1] > film[17][1] > .001
+        assert all(film[i][3] == 0 for i in (15, 16, 17))
+        assert film[16][2] < .5 and film[16][0] > .4
+        # Upper fifth, full coverage, and original non-inverse threshold.
+        for i in (18, 19, 20):
+            close(i, (.04,0,1,float(not simplified)))
         red, green, blue, direct = film[9]
         assert 0 < red < 1e7 and abs(red-direct) < 1e-5*red, film[9]
         assert (red < 1 and green == blue == 0) if not simplified else (green > 0 and blue > 0)

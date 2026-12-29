@@ -77,6 +77,10 @@ void DrawToolWindows()
 	{
 		LightEditor::Instance().Draw();
 	}
+	else if( ( com_editors & EDITOR_LIGHT ) && g_editEntityMode.GetInteger() == 1 )
+	{
+		LightEditor::Instance().DrawFinder();
+	}
 	else if( AfEditor::Instance().IsShown() )
 	{
 		AfEditor::Instance().Draw();

@@ -20,6 +20,7 @@ public struct UptReceiverDecal {
 #ifdef UPT_COMPILED_DECALS
 import upt_projected_decal_address;
 import upt04_material_texture_decode;
+import upt_material_response;
 #ifdef UPT_LIQUID_POOL_PRIMARY
 import upt_primary_texture;
 // Use the primary pipeline's own set-1 binding in its wet material reader.
@@ -651,17 +652,31 @@ public float UptLiquidPoolResponse(float4 texel,bool ycocg,float3 tint,bool inve
     float coverage,inout float3 base,inout float3 f0,inout float roughness)
 {
     const float3 encoded=ycocg ? Upt04MaterialYCoCgToRgb(texel) : saturate(texel.rgb);
-    const float3 T=clamp(inversePigment ? 1.0-saturate(encoded*tint) :
+    float3 transmission=clamp(inversePigment ? 1.0-saturate(encoded*tint) :
         DecalDecode(texel,ycocg,tint),1.0/1024.0,1.0);
-    const float low=min(T.x,min(T.y,T.z));
-    const float high=max(T.x,max(T.y,T.z));
-    const float3 selective=(T-low)/max(high-low,1.0e-5);
-    base=lerp(base,saturate(base*T+0.30*(1.0-low)*selective),coverage);
+    const float low=min(transmission.x,min(transmission.y,transmission.z));
+    const float high=max(transmission.x,max(transmission.y,transmission.z));
+    // Avoid stretching a near-neutral BC colour block to a fully saturated
+    // pigment. Allow one 5-bit step of error at each end of the channel range.
+    const float minRange=inversePigment ? 2.0/31.0 : 1.0e-5;
+    const float3 selective=(transmission-low)/max(high-low,minRange);
+    float3 pigment=0.30*(1.0-low)*selective;
+    if (inversePigment) {
+        // Both the complement and its 0.30 pigment return are artwork values.
+        // Decode separately before mixing with the linear receiver. Multiply
+        // stages already used DecalDecode above.
+        transmission=UptArtworkLinear3(transmission);
+        pigment=UptArtworkLinear3(pigment);
+    }
+    base=lerp(base,saturate(base*transmission+pigment),coverage);
 
     // The one available specular lobe belongs to the air/liquid interface
     // in the interior (IOR 1.5). Only the rim retains substrate specular.
     // Publish authored zero before the primary mirror vs GGX choice.
-    const float coat=smoothstep(0.0,0.35,coverage);
+    // On inverse splats the mask also follows the fading pigment. Replacing
+    // all substrate specular at 35% leaves a dark mirror rim, especially on
+    // metal. Keep the dense core (upper fifth of the mask) fully coated.
+    const float coat=smoothstep(0.0,inversePigment ? 0.80 : 0.35,coverage);
     f0=lerp(f0,float3(0.04),coat);
     roughness*=1.0-coat;
     return coat;

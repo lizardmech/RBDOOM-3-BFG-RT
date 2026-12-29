@@ -14,6 +14,15 @@
 #include "../../libs/stb/stb_image.h"
 #include "../../libs/stb/stb_image_write.h"
 #include "ConnectedFramePreparation.h"
+#include "PtFixtureCapture.h"
+#include "PtDynamicLights.h"
+#include "PtFixtureGeometry.h"
+#include "PtFixturePresets.h"
+#include "PtFixtureInspection.h"
+#include "../../framework/KeyInput.h"
+#include "../../framework/Console.h"
+#include "../../tools/imgui/lighteditor/LightEditor.h"
+#include <mutex>
 #include "ConnectedStaticGpu.h"
 #include "CompiledDecalGeometry.h"
 #include <unordered_set>
@@ -214,6 +223,7 @@ std::unique_ptr<FramePreparation> preparation;
 bool coldPreparation = true;
 std::unique_ptr<NativeFrontendController> controller;
 NativeFrontendConfig config;
+UnifiedSkinnedArenaLimits configuredSkinnedLimits;
 std::shared_ptr<const CompiledWorldPublication> compiledWorld;
 std::vector<std::array<float, 3>> dynamicAreaEmitterColors;
 std::shared_ptr<const std::vector<gpu::RigidConditionalEmission>> areaArtwork;
@@ -1357,6 +1367,8 @@ void SaveDiagnostic() {
     n("skin_previous_children",frame.skinPreviousChildren);n("skin_changed_poses",frame.skinChangedPoses);
     n("skin_BLAS_builds",frame.skinBuilds);n("skin_BLAS_updates",frame.skinUpdates);n("skin_AS_released",frame.skinReleased);
     n("skin_source_upload_bytes",frame.skinSourceUploadBytes);n("skin_output_init_bytes",frame.skinOutputInitBytes);
+    n("skin_active_triangles",frame.skinActiveTriangles);n("skin_metadata_triangles",frame.skinMetadataTriangles);
+    n("skin_metadata_upload_bytes",frame.skinMetadataUploadBytes);
     n("skin_pose_upload_bytes",frame.skinPoseUploadBytes);n("skin_GPU_bytes",frame.skinGpuBytes);n("skin_output_handle",frame.skinOutputHandle);
     n("skin_bind_handle",frame.skinBindHandle);n("skin_index_handle",frame.skinIndexHandle);
     n("skin_bind_vertices",frame.skinBindVertices);n("skin_bind_indices",frame.skinBindIndices);n("skin_appended_sources",frame.skinAppendedSources);
@@ -1980,6 +1992,24 @@ AdmissionError Configure() {
       field32("gpu_md5_surfaces",config.staticLimits.skin.surfaces) &&
       field32("gpu_md5_joints",config.staticLimits.skin.joints) &&
       number("gpu_md5_bytes",config.staticLimits.skin.bytes);
+  // Preserve the compiled defaults for older profiles. Enlarged profiles
+  // must declare the complete set, including their own physical byte budget.
+  configuredSkinnedLimits = {};
+  if (d.HasMember("gpu_md5_bind_vertices") || d.HasMember("gpu_md5_active_triangles") ||
+      d.HasMember("gpu_md5_metadata_triangles")) {
+    auto &hd = configuredSkinnedLimits;
+    if (!field32("gpu_md5_bind_vertices", hd.maxBindVertices) ||
+        !field32("gpu_md5_active_triangles", hd.maxActiveTriangles) ||
+        !field32("gpu_md5_metadata_triangles", hd.maxMetadataTriangles) ||
+        !field32("gpu_md5_vertices", hd.maxOutputVertices) ||
+        !field32("gpu_md5_indices", hd.maxBindIndices) ||
+        !number("gpu_md5_bytes", hd.maxGpuBytes) ||
+        hd.maxBindVertices > UINT32_MAX / sizeof(gpu::SkinBindVertex112) ||
+        hd.maxOutputVertices > UINT32_MAX / 116u || hd.maxBindIndices > UINT32_MAX / 4u ||
+        hd.maxMetadataTriangles > UINT32_MAX / 36u || hd.maxMetadataTriangles > hd.maxActiveTriangles ||
+        hd.maxGpuBytes > gpuBytes)
+      return Error(AdmissionCode::CapacityUnconfigured, "Invalid unified MD5 arena profile");
+  }
   if (!valid || rootSlots < 2 || gpuSceneVersions<2 || gpuSceneVersions>rootSlots || !d.HasMember("shader_directory") ||
       !d["shader_directory"].IsString() || !d.HasMember("environment") ||
       !d["environment"].IsString() ||
@@ -2765,6 +2795,14 @@ void BeforeJoinedFrame(bool foregroundJoined) {
               return;
             }
             const auto &st = unifiedSkinned->cache.Stats();
+            const auto &last = LastGpuFrame();
+            const auto &limits = unifiedSkinned->cache.Limits();
+            common->Printf("MD5 last GPU receipt: active_triangles=%u/%u metadata_triangles=%u/%u "
+                           "metadata_upload_bytes=%llu output_limit=%u bind_limit=%u\n",
+                           last.skinActiveTriangles, limits.maxActiveTriangles,
+                           last.skinMetadataTriangles, limits.maxMetadataTriangles,
+                           (unsigned long long)last.skinMetadataUploadBytes,
+                           limits.maxOutputVertices, limits.maxBindVertices);
             common->Printf("Unified skinned stats: binds=%llu/%llu variants=%llu/%llu hits=%llu misses=%llu "
                 "bind_appends=%llu idx_appends=%llu active=%u peak=%u live_candidates=%u out_v=%u peak_out_v=%u "
                 "retired=%llu dirty_obs=%llu bind_v=%u bind_i=%u\n",
@@ -3240,6 +3278,12 @@ void WorldUnloading(idRenderWorldLocal *world) {
   if (world && world != registeredWorld)
     return;
   CloseMaterialEditor();
+  if (com_editors & EDITOR_LIGHT) {
+    auto &editor = ImGuiTools::LightEditor::Instance();
+    editor.ShowFinder(false);
+    if (editor.IsShown()) editor.ShowIt(false);
+  }
+  ResetPtFixtures();
   residentWorldScreens={};
   worldScreenLights.Clear();
   publishedWorldScreenLights.reset();
@@ -4390,6 +4434,9 @@ void ObserveUnifiedEntity(idRenderWorldLocal &world, int slot, const idRenderEnt
   if (unifiedSkinned) unifiedSkinned->table.ObserveEntity(slot, def);
 }
 } // namespace renderer_clean::connected
+
+#include "PtDynamicLights.inl"
+#include "PtFixture.inl"
 
 void renderer_clean::NativeWeaponCasingLaunched(idWeapon &, idDebris &,
     const idDeclEntityDef *) {
